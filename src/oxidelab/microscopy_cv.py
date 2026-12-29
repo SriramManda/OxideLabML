@@ -213,6 +213,7 @@ def analyze_fesem_micrograph(
             circularities.append(float(np.clip(4.0 * np.pi * area_px / (perim ** 2), 0.0, 1.0)))
         label_map = clean_map
     else:
+        label_map = np.zeros(binary.shape, dtype=int)
         diameters, centroids, circularities = [], [], []
 
     d_arr = np.asarray(diameters, dtype=float)
@@ -325,6 +326,20 @@ def analyze_hrtem_fft(
     # Restrict search to realistic oxide crystal spacing range: 1.5 to 5.5 A
     valid = (q_grid >= 1.0 / 5.5) & (q_grid <= 1.0 / 1.5)
     masked_power = np.where(valid, power, 0.0)
+    max_power = float(np.max(masked_power))
+    if max_power <= 1e-12:
+        q_bins = np.linspace(0.10, 0.70, 120)
+        q_centers = 0.5 * (q_bins[:-1] + q_bins[1:])
+        return HRTEMFringeResult(
+            image_gray=img,
+            fft_log_power=log_power,
+            radial_q_inv_a=q_centers,
+            radial_power=np.zeros_like(q_centers),
+            dominant_d_spacing_a=0.0,
+            dominant_orientation_deg=0.0,
+            matched_plane="No fringe peak",
+            matching_error_pct=0.0,
+        )
     py, px = [int(v) for v in np.unravel_index(int(np.argmax(masked_power)), masked_power.shape)]
 
     # 2D subpixel quadratic offset around the dominant FFT Bragg spot

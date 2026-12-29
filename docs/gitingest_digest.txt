@@ -182,7 +182,7 @@ streamlit run app_streamlit.py
 
 ## Verification
 
-Unit tests in `tests/` verify exact physical and statistical invariants across 20 test cases:
+Unit tests in `tests/` verify exact physical and statistical invariants across 21 test cases:
 
 * Multi rate TGA activation energy recovery (`Kissinger < 4%` error via subgrid peak interpolation)
 * Common alpha space Coats Redfern `AICc` ranking selecting `F1` over `A3`
@@ -3233,6 +3233,7 @@ def analyze_fesem_micrograph(
             circularities.append(float(np.clip(4.0 * np.pi * area_px / (perim ** 2), 0.0, 1.0)))
         label_map = clean_map
     else:
+        label_map = np.zeros(binary.shape, dtype=int)
         diameters, centroids, circularities = [], [], []
 
     d_arr = np.asarray(diameters, dtype=float)
@@ -3345,6 +3346,20 @@ def analyze_hrtem_fft(
     # Restrict search to realistic oxide crystal spacing range: 1.5 to 5.5 A
     valid = (q_grid >= 1.0 / 5.5) & (q_grid <= 1.0 / 1.5)
     masked_power = np.where(valid, power, 0.0)
+    max_power = float(np.max(masked_power))
+    if max_power <= 1e-12:
+        q_bins = np.linspace(0.10, 0.70, 120)
+        q_centers = 0.5 * (q_bins[:-1] + q_bins[1:])
+        return HRTEMFringeResult(
+            image_gray=img,
+            fft_log_power=log_power,
+            radial_q_inv_a=q_centers,
+            radial_power=np.zeros_like(q_centers),
+            dominant_d_spacing_a=0.0,
+            dominant_orientation_deg=0.0,
+            matched_plane="No fringe peak",
+            matching_error_pct=0.0,
+        )
     py, px = [int(v) for v in np.unravel_index(int(np.argmax(masked_power)), masked_power.shape)]
 
     # 2D subpixel quadratic offset around the dominant FFT Bragg spot
@@ -5644,6 +5659,15 @@ class TestMetrologyAndMaterialsStudio(unittest.TestCase):
         res = analyze_hrtem_fft(img, a_per_px=0.25)
         self.assertLess(res.matching_error_pct, 0.6)
         self.assertEqual(res.matched_plane, "Anatase (101)")
+
+    def test_blank_microscopy_edge_cases(self) -> None:
+        # Regression checks for B14 (FESEM UnboundLocalError) and B15 (HRTEM zero power corner peak)
+        blank_sem = analyze_fesem_micrograph(np.zeros((64, 64)), nm_per_px=0.8)
+        self.assertEqual(blank_sem.n_grains, 0)
+        self.assertEqual(blank_sem.label_map.shape, (64, 64))
+        blank_tem = analyze_hrtem_fft(np.zeros((64, 64)), a_per_px=0.25)
+        self.assertEqual(blank_tem.matched_plane, "No fringe peak")
+        self.assertEqual(blank_tem.dominant_d_spacing_a, 0.0)
 
     def test_tauc_indirect_and_direct_recovery(self) -> None:
         wl = np.linspace(260.0, 620.0, 320)

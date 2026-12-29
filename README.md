@@ -131,7 +131,7 @@ streamlit run app_streamlit.py
 
 ## Verification
 
-Unit tests in `tests/` verify exact physical and statistical invariants across 20 test cases:
+Unit tests in `tests/` verify exact physical and statistical invariants across 21 test cases:
 
 * Multi rate TGA activation energy recovery (`Kissinger < 4%` error via subgrid peak interpolation)
 * Common alpha space Coats Redfern `AICc` ranking selecting `F1` over `A3`

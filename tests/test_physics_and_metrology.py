@@ -188,6 +188,15 @@ class TestMetrologyAndMaterialsStudio(unittest.TestCase):
         self.assertLess(res.matching_error_pct, 0.6)
         self.assertEqual(res.matched_plane, "Anatase (101)")
 
+    def test_blank_microscopy_edge_cases(self) -> None:
+        # Regression checks for B14 (FESEM UnboundLocalError) and B15 (HRTEM zero power corner peak)
+        blank_sem = analyze_fesem_micrograph(np.zeros((64, 64)), nm_per_px=0.8)
+        self.assertEqual(blank_sem.n_grains, 0)
+        self.assertEqual(blank_sem.label_map.shape, (64, 64))
+        blank_tem = analyze_hrtem_fft(np.zeros((64, 64)), a_per_px=0.25)
+        self.assertEqual(blank_tem.matched_plane, "No fringe peak")
+        self.assertEqual(blank_tem.dominant_d_spacing_a, 0.0)
+
     def test_tauc_indirect_and_direct_recovery(self) -> None:
         wl = np.linspace(260.0, 620.0, 320)
         rng = np.random.default_rng(31)
