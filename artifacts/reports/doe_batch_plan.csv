@@ -1,0 +1,27 @@
+randomized_run_order,sample_id,material_system,dopant_element,dopant_at_pct,biopolymer_type,biopolymer_wt_pct,calcination_temp_c,ramp_rate_c_min,dwell_time_min,ph,atmosphere,is_replicate,host_precursor_name,host_precursor_g,dopant_precursor_name,dopant_precursor_g,biopolymer_g
+1,OX014,tio2,Cu,0.67,cellulose_nc,10.52,489.9,7.0,127.0,8.55,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Cu(NO3)2·3H2O,0.0408,0.2104
+2,OX024,tio2,Cu,4.13,chitosan,9.18,450.2,13.2,55.0,7.67,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Cu(NO3)2·3H2O,0.2606,0.1836
+3,OX021,tio2,none,0.0,none,0.0,473.7,6.8,187.0,2.82,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,none,0.0,0.0
+4,OX013,tio2,Nb,2.42,none,0.0,705.2,6.2,39.0,7.21,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,NbCl5,0.1678,0.0
+5,OX022,tio2,Fe,4.63,cellulose_nc,1.96,536.7,5.2,81.0,3.45,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Fe(NO3)3·9H2O,0.4912,0.0392
+6,OX006,tio2,none,0.0,cellulose_nc,7.76,723.2,3.8,207.0,3.6,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,none,0.0,0.1552
+7,OX011,tio2,none,0.0,PVA,5.55,441.5,2.9,61.0,4.75,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,none,0.0,0.111
+8,OX001,tio2,none,0.0,none,0.0,493.5,14.8,221.0,4.4,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,none,0.0,0.0
+9,OX026_REP,tio2,Fe,0.4,cellulose_nc,7.11,520.5,10.3,88.0,6.41,air,True,Titanium(IV) isopropoxide (TTIP),7.1174,Fe(NO3)3·9H2O,0.0406,0.1422
+10,OX010,tio2,N,4.51,cellulose_nc,5.11,625.9,9.8,149.0,8.95,low_O2_N2,False,Titanium(IV) isopropoxide (TTIP),7.1174,Urea (CH4N2O),0.0355,0.1022
+11,OX009,tio2,Cu,1.94,none,0.0,669.4,12.8,195.0,6.66,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Cu(NO3)2·3H2O,0.1197,0.0
+12,OX018,tio2,Nb,0.4,cellulose_nc,2.68,594.6,8.8,33.0,5.29,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,NbCl5,0.0272,0.0536
+13,OX017,tio2,Fe,4.25,none,0.0,419.8,4.2,203.0,6.95,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Fe(NO3)3·9H2O,0.4491,0.0
+14,OX025_REP,tio2,none,0.0,none,0.0,493.5,14.8,221.0,4.4,air,True,Titanium(IV) isopropoxide (TTIP),7.1174,none,0.0,0.0
+15,OX019,tio2,Cu,1.31,PVA,1.28,566.8,3.5,176.0,8.03,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Cu(NO3)2·3H2O,0.0803,0.0256
+16,OX002,tio2,Fe,0.4,cellulose_nc,7.11,520.5,10.3,88.0,6.41,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Fe(NO3)3·9H2O,0.0406,0.1422
+17,OX012,tio2,Fe,2.13,chitosan,4.88,655.6,11.5,71.0,2.72,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Fe(NO3)3·9H2O,0.2202,0.0976
+18,OX005,tio2,N,1.13,none,0.0,553.7,14.2,137.0,3.18,low_O2_N2,False,Titanium(IV) isopropoxide (TTIP),7.1174,Urea (CH4N2O),0.0086,0.0
+19,OX007,tio2,Fe,3.58,PVA,0.8,684.7,8.1,125.0,4.38,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Fe(NO3)3·9H2O,0.3756,0.016
+20,OX016,tio2,none,0.0,chitosan,10.4,605.2,2.2,92.0,6.11,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,none,0.0,0.208
+21,OX004,tio2,Cu,3.1,chitosan,2.26,732.2,13.7,104.0,8.22,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,Cu(NO3)2·3H2O,0.1936,0.0452
+22,OX003,tio2,Nb,4.87,PVA,8.96,578.6,10.9,227.0,5.13,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,NbCl5,0.3464,0.1792
+23,OX015,tio2,N,2.91,PVA,11.61,382.2,9.3,115.0,4.01,low_O2_N2,False,Titanium(IV) isopropoxide (TTIP),7.1174,Urea (CH4N2O),0.0225,0.2322
+24,OX023,tio2,Nb,3.93,PVA,9.59,756.4,5.8,158.0,5.62,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,NbCl5,0.2768,0.1918
+25,OX020,tio2,N,1.63,chitosan,4.02,642.1,7.7,236.0,7.57,low_O2_N2,False,Titanium(IV) isopropoxide (TTIP),7.1174,Urea (CH4N2O),0.0125,0.0804
+26,OX008,tio2,Nb,0.89,chitosan,0.93,401.1,11.9,162.0,5.99,air,False,Titanium(IV) isopropoxide (TTIP),7.1174,NbCl5,0.0608,0.0186

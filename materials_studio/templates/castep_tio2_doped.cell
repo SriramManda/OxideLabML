@@ -1,0 +1,28 @@
+%BLOCK LATTICE_CART
+   7.5700000   0.0000000   0.0000000
+   0.0000000   7.5700000   0.0000000
+   0.0000000   0.0000000   9.5140000
+%ENDBLOCK LATTICE_CART
+
+%BLOCK COMMENT
+2x2x1 anatase TiO2 supercell template (replace one Ti site with Nb, Fe, Cu, or Al
+for substitutional doping, or remove one O site for oxygen vacancy energy).
+%ENDBLOCK COMMENT
+
+%BLOCK POSITIONS_FRAC
+   Ti   0.000000   0.000000   0.000000
+   Ti   0.000000   0.250000   0.250000
+   Ti   0.500000   0.000000   0.000000
+   Nb   0.500000   0.250000   0.250000
+   O    0.000000   0.000000   0.208000
+   O    0.000000   0.000000   0.792000
+%ENDBLOCK POSITIONS_FRAC
+
+%BLOCK HUBBARD_U
+   eV
+   Ti d: 4.2
+%ENDBLOCK HUBBARD_U
+
+kpoints_mp_grid : 3 3 2
+symmetry_generate
+snap_to_symmetry

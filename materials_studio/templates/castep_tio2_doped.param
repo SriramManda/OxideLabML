@@ -1,0 +1,19 @@
+task                 : GeometryOptimization
+comment              : OxideLabML doped anatase TiO2 DFT+U calculation
+xc_functional        : PBE
+spin_polarized       : true
+opt_strategy         : Default
+cut_off_energy       : 550.0 eV
+grid_scale           : 1.75
+elec_energy_tol      : 1.0e-6 eV
+max_scf_cycles       : 120
+smearing_scheme      : Gaussian
+smearing_width       : 0.1 eV
+geom_energy_tol      : 1.0e-5 eV
+geom_force_tol       : 0.03 eV/A
+geom_stress_tol      : 0.05 GPa
+geom_max_iter        : 100
+write_cell_structure : true
+metals_method        : dm
+mixing_scheme        : Pulay
+backup_interval      : 0

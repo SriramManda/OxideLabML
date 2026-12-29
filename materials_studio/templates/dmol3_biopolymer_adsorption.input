@@ -1,0 +1,21 @@
+# DMol3 input template for biopolymer monomer adsorption on TiO2 cluster
+
+Calculate                     optimize
+Energy_Convergence            1.0e-6
+Opt_energy_convergence        1.0e-5
+Opt_gradient_convergence      2.0e-3
+Opt_displacement_convergence  5.0e-3
+Opt_iterations                100
+
+Functional                    pbe
+Basis                         dnp
+Dftd                          TS
+Pseudopotential               dspp
+Spin_polarization             restricted
+Charge                        0
+Use_smearing                  0.005
+
+Electronic_structure          homo_lumo
+Plot_density                  on
+Plot_electrostatic_potential  on
+Fukui                         on

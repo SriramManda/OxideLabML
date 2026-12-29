@@ -1,0 +1,13 @@
+{
+  "ionic_radius_mismatch_pct": 5.79,
+  "electronegativity_diff": 0.06,
+  "dft_bandgap_ev": 2.14,
+  "dft_dopant_eform_ev": 0.54,
+  "dft_ov_eform_ev": 4.14,
+  "dft_lattice_strain_pct": 0.16,
+  "md_adsorption_kcal_mol": -33.09,
+  "md_ffv": 0.0825,
+  "md_interaction_radius_a": 2.14,
+  "grain_drag_factor": 1.26,
+  "pore_pinning_index": 0.21
+}

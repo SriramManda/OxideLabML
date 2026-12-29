@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oxidelab"
+version = "1.0.0"
+description = "Physics informed AI platform for phase transformation, defect engineering, and process optimization of doped oxide semiconductor nanocomposites"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "Sriram Manda", email = "mandasriram072@gmail.com" }
+]
+keywords = [
+  "semiconductors",
+  "materials informatics",
+  "bayesian optimization",
+  "phase transformation",
+  "xrd",
+  "tga",
+  "fesem",
+  "tem",
+  "materials studio",
+  "physics informed ml"
+]
+dependencies = [
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "pandas>=2.1",
+  "scikit-learn>=1.4",
+  "matplotlib>=3.8",
+  "seaborn>=0.13",
+  "pillow>=10.0",
+  "PyYAML>=6.0"
+]
+
+[project.optional-dependencies]
+boost = [
+  "xgboost>=2.0",
+  "lightgbm>=4.0",
+  "catboost>=1.2"
+]
+app = [
+  "streamlit>=1.32",
+  "plotly>=5.18"
+]
+tools = [
+  "gitingest>=0.1.5",
+  "pytest>=8.0"
+]
+
+[project.scripts]
+oxidelab = "oxidelab.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

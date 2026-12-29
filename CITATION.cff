@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "OxideLabML: Physics Informed AI for Doped Oxide Semiconductor Nanocomposites"
+message: "If you use this codebase, protocol, or benchmark in academic work, please cite it using this metadata."
+type: software
+authors:
+  - family-names: Manda
+    given-names: Sriram
+    email: mandasriram072@gmail.com
+repository-code: "https://github.com/SriramManda/OxideLabML"
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-29"
+keywords:
+  - semiconductors
+  - materials informatics
+  - phase transformation kinetics
+  - materials studio
+  - bayesian optimization
+  - microscopy metrology
