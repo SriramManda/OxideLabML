@@ -140,10 +140,11 @@ def plot_xrd_and_tauc(xrd: XRDAnalysisResult, tauc: TaucResult, out_path: Path) 
     axes[0].set_ylabel("Intensity (counts)")
     axes[0].legend(fontsize=8.5)
 
-    # Williamson Hall scatter for anatase peaks
+    # Williamson Hall scatter for primary phase reflections
     wh_x, wh_y = [], []
+    prefix = "W(" if xrd.material_system == "azo" else "A("
     for p in xrd.peaks:
-        if p.label.startswith("A("):
+        if p.label.startswith(prefix):
             th = np.deg2rad(p.center_2theta_deg / 2.0)
             beta_corr = np.deg2rad(np.sqrt(max(p.fwhm_deg ** 2 - 0.08 ** 2, 1e-5)))
             wh_x.append(4.0 * np.sin(th))
@@ -151,7 +152,7 @@ def plot_xrd_and_tauc(xrd: XRDAnalysisResult, tauc: TaucResult, out_path: Path) 
     if len(wh_x) >= 2:
         wh_x_arr = np.asarray(wh_x)
         wh_y_arr = np.asarray(wh_y)
-        axes[1].scatter(wh_x_arr, wh_y_arr * 1000, s=55, color=PALETTE["teal"], zorder=4, label="Anatase reflections")
+        axes[1].scatter(wh_x_arr, wh_y_arr * 1000, s=55, color=PALETTE["teal"], zorder=4, label="Primary reflections")
         xs = np.linspace(wh_x_arr.min() * 0.9, wh_x_arr.max() * 1.1, 40)
         slope = xrd.wh_microstrain
         intercept = (0.90 * 0.15406) / max(xrd.wh_crystallite_size_nm, 1.0)
@@ -167,7 +168,8 @@ def plot_xrd_and_tauc(xrd: XRDAnalysisResult, tauc: TaucResult, out_path: Path) 
     axes[2].plot(eg_line_x, np.maximum(eg_line_y, 0.0), "--", color=PALETTE["coral"], lw=1.8, label=f"Eg = {tauc.bandgap_ev:.2f} eV")
     axes[2].set_title(f"C. Optical Tauc Plot (Eu={tauc.urbach_energy_mev:.0f} meV)")
     axes[2].set_xlabel("Photon Energy hν (eV)")
-    axes[2].set_ylabel("(α hν)^0.5 (a.u.)")
+    tauc_ylabel = "(α hν)^2 (a.u.)" if tauc.transition_type == "direct" else "(α hν)^0.5 (a.u.)"
+    axes[2].set_ylabel(tauc_ylabel)
     axes[2].legend(fontsize=8.5)
 
     fig.suptitle("X Ray Diffraction Microstructure and Optical Band Gap Metrology", fontweight="bold", y=1.03)
@@ -221,8 +223,9 @@ def plot_ml_ablation_and_parity(ml: MLBenchmarkSummary, out_path: Path) -> Path:
     _apply_style()
     fig, axes = plt.subplots(1, 2, figsize=(13.5, 4.9))
 
-    # Grouped bar comparison across best RMSE per regime and model
+    # Grouped bar comparison across mean RMSE per regime and model with repeat std error bars
     pivot = ml.ablation_df.pivot(index="model", columns="regime", values="rmse")
+    pivot_std = ml.ablation_df.pivot(index="model", columns="regime", values="rmse_std") if "rmse_std" in ml.ablation_df.columns else None
     regime_order = [c for c in ["Processing_Only", "Physics_Informed", "Multi_Fidelity_Physics"] if c in pivot.columns]
     pivot = pivot[regime_order]
     x = np.arange(len(pivot.index))
@@ -230,7 +233,8 @@ def plot_ml_ablation_and_parity(ml: MLBenchmarkSummary, out_path: Path) -> Path:
     colors = [PALETTE["slate"], PALETTE["teal"], PALETTE["coral"]]
     for idx, col in enumerate(regime_order):
         vals = pivot[col].to_numpy(dtype=float)
-        axes[0].bar(x + (idx - 1) * width, vals, width=width, color=colors[idx], label=col.replace("_", " "), alpha=0.92)
+        errs = pivot_std[col].to_numpy(dtype=float) if pivot_std is not None else None
+        axes[0].bar(x + (idx - 1) * width, vals, width=width, yerr=errs, capsize=2.5, color=colors[idx], label=col.replace("_", " "), alpha=0.92)
     axes[0].set_xticks(x)
     axes[0].set_xticklabels(pivot.index, rotation=22, ha="right", fontsize=8.5)
     axes[0].set_title("A. Cross Validated RMSE Ablation (Lower Is Better)")

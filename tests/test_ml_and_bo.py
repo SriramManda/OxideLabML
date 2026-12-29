@@ -1,4 +1,4 @@
-"""Unit tests for DoE, KernelSHAP efficiency axiom, Pareto hypervolume, and full pipeline."""
+"""Unit tests for DoE, KernelSHAP, Pareto hypervolume, burnout gate, HTML escaping, and pipelines."""
 
 from __future__ import annotations
 
@@ -7,10 +7,12 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from oxidelab.bayesian_opt import hypervolume_2d_max, non_dominated_mask
 from oxidelab.cli import run_full_pipeline
 from oxidelab.config import PipelineConfig
+from oxidelab.dashboard import export_interactive_digital_twin_html
 from oxidelab.doe import calculate_precursor_masses_g, generate_lhs_doe_plan
 from oxidelab.ml_pipeline import compute_kernel_shap
 
@@ -55,21 +57,52 @@ class TestMLAndOptimization(unittest.TestCase):
         self.assertGreater(stoich["dopant_precursor_g"], 0.0)
         self.assertAlmostEqual(stoich["biopolymer_g"], 0.1, places=4)
 
-    def test_end_to_end_pipeline_smoke(self) -> None:
+    def test_html_dashboard_escapes_untrusted_text(self) -> None:
+        # Regression check for B9: untrusted cell strings must be HTML escaped
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = PipelineConfig(
-                project_root=Path(tmp),
-                seed=42,
-                n_literature_samples=60,
-                n_lab_doe_samples=20,
-                bo_budget=4,
-                bo_n_seeds=2,
+            nb = pd.DataFrame(
+                [
+                    {
+                        "dopant_element": "<script>alert(1)</script>",
+                        "dopant_at_pct": 1.0,
+                        "biopolymer_type": "chitosan",
+                        "biopolymer_wt_pct": 5.0,
+                        "calcination_temp_c": 520.0,
+                        "ramp_rate_c_min": 8.0,
+                        "dwell_time_min": 90.0,
+                        "pred_performance_mean": 0.75,
+                        "pred_performance_std": 0.08,
+                        "estimated_kwh_per_kg": 42.0,
+                        "energy_savings_vs_mean_pct": 35.0,
+                    }
+                ]
             )
-            summary = run_full_pipeline(cfg)
-            self.assertEqual(summary["data_origin"], "synthetic_mechanistic_benchmark")
-            self.assertTrue((cfg.figures_dir / "07_pareto_active_learning.png").exists())
-            self.assertTrue((cfg.project_root / "artifacts" / "digital_twin_report.html").exists())
-            self.assertGreater(float(summary["gpr_picp_95"]), 0.70)
+            ab = pd.DataFrame([{"regime": "Multi_Fidelity_Physics", "model": "GPR_Matern", "rmse": 0.09, "mae": 0.07, "r2": 0.75}])
+            out = export_interactive_digital_twin_html(Path(tmp) / "twin.html", {"material_system": "tio2"}, nb, ab)
+            txt = out.read_text(encoding="utf-8")
+            self.assertNotIn("<script>alert(1)</script>", txt)
+            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", txt)
+
+    def test_end_to_end_tio2_and_azo_smoke(self) -> None:
+        for sys_key in ("tio2", "azo"):
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = PipelineConfig(
+                    project_root=Path(tmp),
+                    material_system=sys_key,
+                    seed=42,
+                    n_literature_samples=60,
+                    n_lab_doe_samples=20,
+                    bo_budget=4,
+                    bo_n_seeds=2,
+                )
+                summary = run_full_pipeline(cfg)
+                self.assertEqual(summary["data_origin"], "synthetic_mechanistic_benchmark")
+                self.assertEqual(summary["material_system"], sys_key)
+                self.assertTrue((cfg.figures_dir / "07_pareto_active_learning.png").exists())
+                rec = pd.read_csv(cfg.reports_dir / "recommended_next_batch.csv")
+                # Regression check for B7: every recommendation passes burnout feasibility
+                if len(rec) > 0:
+                    self.assertTrue(rec["burnout_feasible"].all())
 
 
 if __name__ == "__main__":

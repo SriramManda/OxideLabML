@@ -57,6 +57,10 @@ class MaterialSystemConfig:
     key: str
     label: str
     crystal_system: str
+    tauc_transition_type: str
+    base_host_radius_pm: float
+    base_host_en: float
+    base_ov_eform_ev: float
     base_bandgap_exp_ev: float
     base_bandgap_dft_ev: float
     base_lattice_a_a: float
@@ -209,6 +213,10 @@ MATERIAL_SYSTEMS: Dict[str, MaterialSystemConfig] = {
         key="tio2",
         label="Doped TiO2 Anatase Rutile Nanocomposite",
         crystal_system="tetragonal",
+        tauc_transition_type="indirect",
+        base_host_radius_pm=60.5,
+        base_host_en=1.54,
+        base_ov_eform_ev=3.95,
         base_bandgap_exp_ev=3.20,
         base_bandgap_dft_ev=2.18,
         base_lattice_a_a=3.785,
@@ -223,8 +231,6 @@ MATERIAL_SYSTEMS: Dict[str, MaterialSystemConfig] = {
             "R(101)": 36.09,
             "A(004)": 37.80,
             "A(200)": 48.05,
-            "A(105)": 53.89,
-            "A(211)": 55.06,
             "A(204)": 62.69,
         },
     ),
@@ -232,6 +238,10 @@ MATERIAL_SYSTEMS: Dict[str, MaterialSystemConfig] = {
         key="azo",
         label="Al Doped ZnO Wurtzite Thin Film",
         crystal_system="hexagonal",
+        tauc_transition_type="direct",
+        base_host_radius_pm=74.0,
+        base_host_en=1.65,
+        base_ov_eform_ev=3.20,
         base_bandgap_exp_ev=3.32,
         base_bandgap_dft_ev=0.82,
         base_lattice_a_a=3.250,

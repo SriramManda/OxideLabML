@@ -1,24 +1,33 @@
-"""Closed loop multi objective Bayesian Optimization with Pareto frontiers and hypervolume."""
+"""Closed loop multi objective Bayesian Optimization with burnout feasibility and domain checks."""
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 from scipy.stats import norm, qmc
 from sklearn.compose import ColumnTransformer
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
+from sklearn.gaussian_process.kernels import ConstantKernel, Matern
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from oxidelab.config import PipelineConfig
+from oxidelab.config import BIOPOLYMER_LIBRARY, PipelineConfig
 from oxidelab.data_generator import evaluate_ground_truth_candidate
 from oxidelab.materials_studio import compute_physics_descriptors
-from oxidelab.ml_pipeline import PHYSICS_DESCRIPTORS, PROCESSING_CATEGORICAL, PROCESSING_NUMERIC
-from oxidelab.thermo_kinetics import compute_thermal_budget
+from oxidelab.ml_pipeline import (
+    PHYSICS_DESCRIPTORS,
+    PROCESSING_CATEGORICAL,
+    PROCESSING_NUMERIC,
+    fit_mahalanobis_domain,
+    fit_multi_fidelity_gpr,
+    mahalanobis_distance,
+)
+from oxidelab.thermo_kinetics import compute_thermal_budget, estimate_biopolymer_burnout_temp_c
 
 
 @dataclass
@@ -56,8 +65,7 @@ def hypervolume_2d_max(points_max: np.ndarray, ref_point: Tuple[float, float] = 
     if len(pts) == 0:
         return 0.0
     pareto = pts[non_dominated_mask(pts)]
-    order = np.argsort(pareto[:, 0])
-    pareto = pareto[order]
+    pareto = pareto[np.argsort(pareto[:, 0])]
     hv = 0.0
     prev_x = ref_point[0]
     for x_val, y_val in pareto:
@@ -70,10 +78,12 @@ def sample_candidate_pool(
     n_candidates: int,
     config: PipelineConfig,
     seed: int = 42,
-    dopants: Sequence[str] = ("none", "Fe", "Nb", "Cu", "N"),
+    dopants: Optional[Sequence[str]] = None,
     biopolymers: Sequence[str] = ("none", "chitosan", "PVA", "cellulose_nc"),
 ) -> pd.DataFrame:
-    """Generate physics enriched feasible synthesis candidates over the process space."""
+    """Generate physics enriched feasible synthesis candidates with TGA burnout metadata."""
+    if dopants is None:
+        dopants = ("none", "Al", "Fe", "Cu", "N") if config.material_system == "azo" else ("none", "Fe", "Nb", "Cu", "N")
     rng = np.random.default_rng(seed)
     sampler = qmc.Sobol(d=6, scramble=True, seed=seed)
     unit = sampler.random(n=n_candidates)
@@ -82,7 +92,7 @@ def sample_candidate_pool(
     highs = np.array([b.dopant_at_pct[1], b.biopolymer_wt_pct[1], b.calcination_temp_c[1], b.ramp_rate_c_min[1], b.dwell_time_min[1], b.ph[1]])
     pts = qmc.scale(unit, lows, highs)
 
-    rows: List[Dict[str, float | str]] = []
+    rows: List[Dict[str, float | str | bool]] = []
     for i in range(n_candidates):
         dop = str(dopants[rng.integers(0, len(dopants))])
         bio = str(biopolymers[rng.integers(0, len(biopolymers))])
@@ -94,6 +104,8 @@ def sample_candidate_pool(
         ph = float(round(pts[i, 5], 2))
         desc = compute_physics_descriptors(config.material_system, dop, dop_at, bio, bio_wt)
         bud = compute_thermal_budget(t_c, ramp, dwell)
+        bio_prof = BIOPOLYMER_LIBRARY[bio]
+        burn_min = estimate_biopolymer_burnout_temp_c(bio_prof.activation_energy_kj_mol, bio_prof.decomposition_peak_c, dwell) if bio_wt > 0 else 380.0
         rows.append(
             {
                 "material_system": config.material_system,
@@ -106,6 +118,8 @@ def sample_candidate_pool(
                 "dwell_time_min": dwell,
                 "ph": ph,
                 **desc,
+                "burnout_min_temp_c": float(burn_min),
+                "burnout_feasible": bool(t_c >= burn_min),
                 "thermal_budget_index": bud["thermal_budget_index"],
                 "estimated_kwh_per_kg": bud["estimated_kwh_per_kg"],
             }
@@ -113,25 +127,18 @@ def sample_candidate_pool(
     return pd.DataFrame(rows)
 
 
-def _fit_gpr(df: pd.DataFrame, target_col: str, seed: int) -> Pipeline:
-    feat_cols = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS + PROCESSING_CATEGORICAL
-    pre = ColumnTransformer(
-        transformers=[
-            ("num", StandardScaler(), PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS),
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), PROCESSING_CATEGORICAL),
-        ],
-        remainder="drop",
-    )
+def _fit_fast_gpr(x_mat: np.ndarray, y_vec: np.ndarray, seed: int) -> GaussianProcessRegressor:
     gpr = GaussianProcessRegressor(
-        kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=2.0, nu=2.5, length_scale_bounds=(0.2, 25.0))
-        + WhiteKernel(noise_level=0.01, noise_level_bounds=(1e-7, 0.5)),
+        kernel=ConstantKernel(1.0, (0.05, 40.0)) * Matern(length_scale=2.8, nu=2.5, length_scale_bounds=(0.3, 40.0)),
+        alpha=0.04,
         normalize_y=True,
-        n_restarts_optimizer=1,
+        n_restarts_optimizer=0,
         random_state=seed,
     )
-    pipe = Pipeline([("pre", pre), ("gpr", gpr)])
-    pipe.fit(df[feat_cols], df[target_col].to_numpy(dtype=float))
-    return pipe
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        gpr.fit(x_mat, y_vec)
+    return gpr
 
 
 def _scalarized_expected_improvement(mu: np.ndarray, sigma: np.ndarray, best_y: float, xi: float = 0.01) -> np.ndarray:
@@ -142,7 +149,6 @@ def _scalarized_expected_improvement(mu: np.ndarray, sigma: np.ndarray, best_y: 
 
 
 def _thermal_saving_score(thermal_budget_index: np.ndarray | float) -> np.ndarray:
-    """Map thermal budget index to [0, 1] maximization objective (higher means lower energy)."""
     arr = np.asarray(thermal_budget_index, dtype=float)
     return np.clip((6.5 - arr) / 4.2, 0.0, 1.0)
 
@@ -150,13 +156,14 @@ def _thermal_saving_score(thermal_budget_index: np.ndarray | float) -> np.ndarra
 def run_closed_loop_bo_benchmark(
     initial_lab_df: pd.DataFrame,
     config: PipelineConfig,
+    literature_df: Optional[pd.DataFrame] = None,
     n_recommend: int = 5,
 ) -> ActiveLearningResult:
-    """Simulate closed loop multi objective optimization: ParEGO BO vs Random vs LHS."""
+    """Simulate closed loop multi objective optimization with randomized seeds and burnout gate."""
     feat_cols = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS + PROCESSING_CATEGORICAL
     pool = sample_candidate_pool(256, config, seed=config.seed + 777)
 
-    # Precompute reference objectives on the candidate pool for fair baseline comparison
+    # Precompute reference ground truth objectives and transformed feature matrix once for speed
     ref_rng = np.random.default_rng(config.seed + 900)
     perf_true = np.zeros(len(pool))
     save_true = np.zeros(len(pool))
@@ -166,64 +173,70 @@ def run_closed_loop_bo_benchmark(
         save_true[i] = float(_thermal_saving_score(res["thermal_budget_index"]))
 
     pool_objs = np.column_stack([perf_true, save_true])
+    burn_ok = pool["burnout_feasible"].to_numpy(dtype=bool)
+
+    pre = ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS),
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), PROCESSING_CATEGORICAL),
+        ],
+        remainder="drop",
+    )
+    all_init_x = pre.fit_transform(pd.concat([initial_lab_df[feat_cols], pool[feat_cols]], ignore_index=True))
+    n_lab = len(initial_lab_df)
+    x_lab_all = all_init_x[:n_lab]
+    x_pool = all_init_x[n_lab:]
+    lab_objs_all = np.column_stack(
+        [
+            initial_lab_df["performance_score"].to_numpy(dtype=float),
+            _thermal_saving_score(initial_lab_df["thermal_budget_index"].to_numpy(dtype=float)),
+        ]
+    )
+
     budget = config.bo_budget
     n_seeds = config.bo_n_seeds
-
     bo_traces = np.zeros((n_seeds, budget + 1))
     rnd_traces = np.zeros((n_seeds, budget + 1))
     lhs_traces = np.zeros((n_seeds, budget + 1))
 
-    # Fixed initial subset from lab data for consistent starting point
-    init_base = initial_lab_df.iloc[:10].copy().reset_index(drop=True)
-    init_objs = np.column_stack(
-        [
-            init_base["performance_score"].to_numpy(dtype=float),
-            _thermal_saving_score(init_base["thermal_budget_index"].to_numpy(dtype=float)),
-        ]
-    )
-
     for s in range(n_seeds):
-        rng = np.random.default_rng(config.seed + 31 * s)
+        rng = np.random.default_rng(config.seed + 37 * s)
+        # Randomize starting lab subset per seed for honest non degenerate uncertainty bands
+        init_idx = rng.choice(n_lab, size=min(10, n_lab), replace=False)
+        x_obs = x_lab_all[init_idx].copy()
+        bo_obs_objs = lab_objs_all[init_idx].copy()
+        rnd_objs = bo_obs_objs.copy()
+        lhs_objs = bo_obs_objs.copy()
+
         order_rnd = rng.permutation(len(pool))[:budget]
-        # Quasi evenly spaced spread approximates LHS pick ordering inside candidate pool
-        order_lhs = np.linspace(0, len(pool) - 1, budget, dtype=int)
-        order_lhs = (order_lhs + s * 7) % len(pool)
-
-        bo_obs_df = init_base.copy()
-        bo_obs_objs = init_objs.copy()
+        offset = int(rng.integers(0, 17))
+        order_lhs = (np.linspace(0, len(pool) - 1, budget, dtype=int) + offset) % len(pool)
         chosen_mask = np.zeros(len(pool), dtype=bool)
-        bo_traces[s, 0] = hypervolume_2d_max(bo_obs_objs)
-        rnd_traces[s, 0] = hypervolume_2d_max(init_objs)
-        lhs_traces[s, 0] = hypervolume_2d_max(init_objs)
 
-        rnd_objs = init_objs.copy()
-        lhs_objs = init_objs.copy()
+        bo_traces[s, 0] = hypervolume_2d_max(bo_obs_objs)
+        rnd_traces[s, 0] = hypervolume_2d_max(rnd_objs)
+        lhs_traces[s, 0] = hypervolume_2d_max(lhs_objs)
 
         for step in range(1, budget + 1):
-            # ParEGO random scalarization weight balances quality vs low thermal budget
-            w_perf = float(rng.uniform(0.35, 0.85))
+            w_perf = float(rng.uniform(0.40, 0.85))
             w_save = 1.0 - w_perf
 
-            # Random & LHS steps
             rnd_objs = np.vstack([rnd_objs, pool_objs[order_rnd[step - 1]]])
             lhs_objs = np.vstack([lhs_objs, pool_objs[order_lhs[step - 1]]])
             rnd_traces[s, step] = hypervolume_2d_max(rnd_objs)
             lhs_traces[s, step] = hypervolume_2d_max(lhs_objs)
 
-            # BO step: fit scalarized GPR surrogate and pick max Expected Improvement
             scalar_y = w_perf * bo_obs_objs[:, 0] + w_save * bo_obs_objs[:, 1]
-            bo_train = bo_obs_df.copy()
-            bo_train["_scalar_obj"] = scalar_y
-            gpr_pipe = _fit_gpr(bo_train, "_scalar_obj", seed=config.seed + step + s * 100)
-            mu_all, sd_all = gpr_pipe.predict(pool[feat_cols], return_std=True)
+            gpr = _fit_fast_gpr(x_obs, scalar_y, seed=config.seed + step + s * 100)
+            mu_all, sd_all = gpr.predict(x_pool, return_std=True)
             ei = _scalarized_expected_improvement(mu_all, sd_all, float(np.max(scalar_y)), xi=0.008)
+            # Enforce burnout feasibility gate and exclude already evaluated recipes
+            ei[~burn_ok] = -1.0
             ei[chosen_mask] = -1.0
             pick = int(np.argmax(ei))
             chosen_mask[pick] = True
 
-            new_row = pool.iloc[pick].to_dict()
-            new_row["performance_score"] = float(pool_objs[pick, 0])
-            bo_obs_df = pd.concat([bo_obs_df, pd.DataFrame([new_row])], ignore_index=True)
+            x_obs = np.vstack([x_obs, x_pool[pick : pick + 1]])
             bo_obs_objs = np.vstack([bo_obs_objs, pool_objs[pick]])
             bo_traces[s, step] = hypervolume_2d_max(bo_obs_objs)
 
@@ -240,27 +253,59 @@ def run_closed_loop_bo_benchmark(
         }
     )
 
-    # Full Pareto archive and next batch champion recommendations
-    full_perf_gpr = _fit_gpr(initial_lab_df, "performance_score", seed=config.seed)
+    # Recommendation surrogate uses heteroscedastic multi fidelity cohort when provided
+    if literature_df is not None and len(literature_df) > 0:
+        full_perf_gpr: Pipeline = fit_multi_fidelity_gpr(literature_df, initial_lab_df, "performance_score", seed=config.seed, n_restarts=1)
+        center, inv_cov, thresh95 = fit_mahalanobis_domain(
+            pd.concat([literature_df[PROCESSING_NUMERIC], initial_lab_df[PROCESSING_NUMERIC]], ignore_index=True).to_numpy(dtype=float)
+        )
+    else:
+        pre_rec = ColumnTransformer(
+            transformers=[
+                ("num", StandardScaler(), PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS),
+                ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), PROCESSING_CATEGORICAL),
+            ],
+            remainder="drop",
+        )
+        gpr_rec = GaussianProcessRegressor(
+            kernel=ConstantKernel(1.0, (0.05, 40.0)) * Matern(length_scale=2.5, nu=2.5, length_scale_bounds=(0.3, 40.0)),
+            alpha=0.04,
+            normalize_y=True,
+            n_restarts_optimizer=1,
+            random_state=config.seed,
+        )
+        full_perf_gpr = Pipeline([("pre", pre_rec), ("gpr", gpr_rec)])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            full_perf_gpr.fit(initial_lab_df[feat_cols], initial_lab_df["performance_score"].to_numpy(dtype=float))
+        center, inv_cov, thresh95 = fit_mahalanobis_domain(initial_lab_df[PROCESSING_NUMERIC].to_numpy(dtype=float))
+
     rec_pool = sample_candidate_pool(512, config, seed=config.seed + 1234)
     mu_p, sd_p = full_perf_gpr.predict(rec_pool[feat_cols], return_std=True)
     save_s = _thermal_saving_score(rec_pool["thermal_budget_index"].to_numpy(dtype=float))
-    # Upper confidence bound for exploratory next batch selection
-    ucb_score = 0.65 * (mu_p + 0.8 * sd_p) + 0.35 * save_s
+    m_dist = mahalanobis_distance(rec_pool[PROCESSING_NUMERIC].to_numpy(dtype=float), center, inv_cov)
+    in_dom = m_dist <= max(thresh95 * 1.15, 1e-6)
+    ucb_score = 0.68 * (mu_p + 0.5 * sd_p) + 0.32 * save_s
 
     rec_df = rec_pool.copy()
     rec_df["pred_performance_mean"] = mu_p
     rec_df["pred_performance_std"] = sd_p
     rec_df["thermal_saving_score"] = save_s
-    rec_df["ucb_acquisition"] = ucb_score
-    rec_df["is_pareto_optimal"] = non_dominated_mask(np.column_stack([mu_p, save_s]))
+    rec_df["mahalanobis_dist"] = m_dist
+    rec_df["in_domain_95"] = in_dom
+    rec_df["ucb_acquisition"] = np.where(rec_df["burnout_feasible"] & in_dom, ucb_score, -1.0)
+    rec_df["is_pareto_optimal"] = False
 
-    # Baseline energy vs recommended energy savings
+    feas_idx = rec_df.index[rec_df["burnout_feasible"]].to_numpy()
+    if len(feas_idx) > 0:
+        feas_objs = np.column_stack([mu_p[feas_idx], save_s[feas_idx]])
+        rec_df.loc[feas_idx[non_dominated_mask(feas_objs)], "is_pareto_optimal"] = True
+
     baseline_kwh = float(initial_lab_df["estimated_kwh_per_kg"].mean())
     rec_df["energy_savings_vs_mean_pct"] = (baseline_kwh - rec_df["estimated_kwh_per_kg"]) / max(baseline_kwh, 1e-6) * 100.0
 
     pareto_df = rec_df[rec_df["is_pareto_optimal"]].sort_values("pred_performance_mean", ascending=False).reset_index(drop=True)
-    next_batch_df = rec_df.sort_values("ucb_acquisition", ascending=False).head(n_recommend).reset_index(drop=True)
+    next_batch_df = rec_df[rec_df["burnout_feasible"] & rec_df["in_domain_95"]].sort_values("ucb_acquisition", ascending=False).head(n_recommend).reset_index(drop=True)
 
     final_bo = float(conv_df["bo_hv_mean"].iloc[-1])
     final_rnd = float(conv_df["random_hv_mean"].iloc[-1])

@@ -7,6 +7,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.optimize import curve_fit
+from scipy.signal import savgol_filter
+from scipy.special import exp1
 from scipy.stats import linregress
 
 from oxidelab.config import KB_EV_K, R_GAS_J_MOL_K, R_GAS_KJ_MOL_K
@@ -108,22 +110,46 @@ def _extract_conversion_curve(
     mass_pct: np.ndarray,
     t_start_c: float = 150.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute normalized main decomposition conversion alpha(T) and d(alpha)/dT."""
-    mask = temp_c >= t_start_c
-    t_sub = np.asarray(temp_c[mask], dtype=float)
-    m_sub = np.asarray(mass_pct[mask], dtype=float)
+    """Compute normalized main decomposition conversion alpha(T) and SavGol d(alpha)/dT."""
+    order = np.argsort(temp_c)
+    temp_sorted = np.asarray(temp_c[order], dtype=float)
+    mass_sorted = np.asarray(mass_pct[order], dtype=float)
+    mask = temp_sorted >= t_start_c
+    t_sub = temp_sorted[mask]
+    m_sub = mass_sorted[mask]
+    if len(t_sub) < 12:
+        raise ValueError("Insufficient TGA points above t_start_c for kinetic extraction.")
     m_init = float(np.percentile(m_sub[: max(3, len(m_sub) // 25)], 90))
     m_final = float(np.percentile(m_sub[-max(3, len(m_sub) // 25) :], 10))
     denom = max(m_init - m_final, 1e-6)
     alpha = np.clip((m_init - m_sub) / denom, 0.0, 1.0)
-    # Enforce monotonic conversion for clean inverse interpolation
     alpha_mono = np.maximum.accumulate(alpha)
-    # Smooth slightly for numerical derivative stability
-    kernel = np.array([0.1, 0.2, 0.4, 0.2, 0.1])
-    padded = np.pad(alpha_mono, 2, mode="edge")
-    alpha_smooth = np.convolve(padded, kernel, mode="valid")
-    dalpha_dt = np.maximum(np.gradient(alpha_smooth, t_sub), 1e-9)
-    return t_sub, alpha_mono, dalpha_dt
+    dt_med = float(np.median(np.diff(t_sub)))
+    # Odd Savitzky Golay window spanning roughly 18 C preserves peak position while denoising
+    win = int(max(5, round(18.0 / max(dt_med, 0.1))))
+    if win % 2 == 0:
+        win += 1
+    win = min(win, len(t_sub) if len(t_sub) % 2 == 1 else len(t_sub) - 1)
+    if win >= 5:
+        alpha_smooth = savgol_filter(alpha_mono, window_length=win, polyorder=2)
+        dalpha_dt = np.maximum(savgol_filter(alpha_mono, window_length=win, polyorder=2, deriv=1, delta=dt_med), 1e-9)
+    else:
+        alpha_smooth = alpha_mono
+        dalpha_dt = np.maximum(np.gradient(alpha_smooth, t_sub), 1e-9)
+    return t_sub, np.clip(alpha_mono, 0.0, 1.0), dalpha_dt
+
+
+def _subgrid_peak_temp(t_arr: np.ndarray, y_arr: np.ndarray) -> float:
+    """Estimate continuous DTG peak temperature via parabolic interpolation around discrete max."""
+    idx = int(np.argmax(y_arr))
+    if 0 < idx < len(t_arr) - 1:
+        y0, y1, y2 = float(y_arr[idx - 1]), float(y_arr[idx]), float(y_arr[idx + 1])
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > 1e-12:
+            delta = float(np.clip(0.5 * (y0 - y2) / denom, -1.0, 1.0))
+            step = 0.5 * (float(t_arr[idx + 1]) - float(t_arr[idx - 1]))
+            return float(t_arr[idx]) + delta * step
+    return float(t_arr[idx])
 
 
 def kissinger_analysis(
@@ -175,8 +201,7 @@ def run_isoconversional_kinetics(
         temp_c = np.asarray(curves[beta]["temp_c"], dtype=float)
         mass_pct = np.asarray(curves[beta]["mass_pct"], dtype=float)
         t_sub, alpha_mono, dalpha_dt = _extract_conversion_curve(temp_c, mass_pct, t_start_c=t_start_c)
-        peak_idx = int(np.argmax(dalpha_dt))
-        peak_temps_c.append(float(t_sub[peak_idx]))
+        peak_temps_c.append(_subgrid_peak_temp(t_sub, dalpha_dt))
         # Unique monotonic values for stable interpolation
         _, unique_idx = np.unique(alpha_mono, return_index=True)
         a_u = alpha_mono[unique_idx]
@@ -244,14 +269,43 @@ def _coats_redfern_g(alpha: np.ndarray, model: str) -> np.ndarray:
     raise ValueError(f"Unsupported mechanism model: {model}")
 
 
+def _coats_redfern_g_inverse(g_val: np.ndarray, model: str) -> np.ndarray:
+    """Analytical inverse alpha = g^{-1}(k_int) for common scale AICc comparison."""
+    g = np.maximum(g_val, 0.0)
+    if model == "F1":
+        return 1.0 - np.exp(-np.clip(g, 0.0, 50.0))
+    if model == "F2":
+        return 1.0 - 1.0 / (1.0 + g)
+    if model == "A2":
+        return 1.0 - np.exp(-np.clip(g ** 2, 0.0, 50.0))
+    if model == "A3":
+        return 1.0 - np.exp(-np.clip(g ** 3, 0.0, 50.0))
+    if model == "R3":
+        return 1.0 - np.maximum(1.0 - g, 0.0) ** 3
+    if model == "D3":
+        return 1.0 - np.maximum(1.0 - np.sqrt(g), 0.0) ** 3
+    raise ValueError(f"Unsupported mechanism model: {model}")
+
+
+def _arrhenius_integral_p(u: np.ndarray) -> np.ndarray:
+    """Exact Arrhenius temperature integral p(u) = exp(-u)/u - E1(u) for u = Ea/(R*T)."""
+    u_safe = np.maximum(u, 1e-3)
+    return np.exp(-u_safe) / u_safe - exp1(u_safe)
+
+
 def coats_redfern_screen(
     temp_c: np.ndarray,
     mass_pct: np.ndarray,
     heating_rate_c_min: float,
     models: Iterable[str] = ("F1", "F2", "A2", "A3", "R3", "D3"),
     t_start_c: float = 150.0,
+    reference_ea_kj_mol: Optional[float] = None,
 ) -> List[Dict[str, float | str]]:
-    """Rank solid state decomposition mechanisms by linearity and AICc."""
+    """Rank solid state decomposition mechanisms in COMMON alpha space (valid AICc comparison).
+
+    Avoids the statistical flaw of comparing AICc across nonlinearly transformed
+    dependent variables ln(g(alpha)/T^2) with different Jacobians.
+    """
     t_sub, alpha_mono, _ = _extract_conversion_curve(temp_c, mass_pct, t_start_c=t_start_c)
     mask = (alpha_mono >= 0.08) & (alpha_mono <= 0.92)
     t_k = t_sub[mask] + 273.15
@@ -263,25 +317,55 @@ def coats_redfern_screen(
         g_val = np.maximum(_coats_redfern_g(a_sel, model), 1e-12)
         y = np.log(g_val / (t_k ** 2))
         reg = linregress(x, y)
-        y_hat = reg.slope * x + reg.intercept
-        rss = float(np.sum((y - y_hat) ** 2))
-        n = len(y)
-        k_params = 2
-        aicc = float(n * np.log(max(rss / n, 1e-18)) + 2 * k_params + (2 * k_params * (k_params + 1)) / max(n - k_params - 1, 1))
         ea_kj = float(-reg.slope * R_GAS_KJ_MOL_K)
         ea_j = ea_kj * 1000.0
-        a_factor = float(np.exp(reg.intercept) * heating_rate_c_min * ea_j / R_GAS_J_MOL_K)
+        t_mean_k = float(np.mean(t_k))
+        cr_corr = max(1.0 - (2.0 * R_GAS_J_MOL_K * t_mean_k) / max(ea_j, 1.0), 0.5)
+        a_factor = float(np.exp(reg.intercept) * heating_rate_c_min * ea_j / (R_GAS_J_MOL_K * cr_corr))
+
+        # Back transform onto common original conversion alpha scale via exact Arrhenius integral
+        u = ea_j / (R_GAS_J_MOL_K * t_k)
+        g_pred = (a_factor * ea_j / (max(heating_rate_c_min, 1e-6) * R_GAS_J_MOL_K)) * _arrhenius_integral_p(u)
+        alpha_pred = _coats_redfern_g_inverse(g_pred, model)
+        resid_alpha = a_sel - alpha_pred
+        rss_alpha = float(np.sum(resid_alpha ** 2))
+        rmse_alpha = float(np.sqrt(np.mean(resid_alpha ** 2)))
+        n = len(a_sel)
+        k_params = 2
+        aicc_alpha = float(
+            n * np.log(max(rss_alpha / n, 1e-18)) + 2 * k_params + (2 * k_params * (k_params + 1)) / max(n - k_params - 1, 1)
+        )
+        ea_dev_pct = (
+            float(abs(ea_kj - reference_ea_kj_mol) / max(reference_ea_kj_mol, 1e-6) * 100.0)
+            if reference_ea_kj_mol is not None
+            else 0.0
+        )
         rows.append(
             {
                 "model": model,
                 "ea_kj_mol": ea_kj,
                 "pre_exp_per_min": a_factor,
-                "r_squared": float(reg.rvalue ** 2),
-                "aicc": aicc,
+                "r_squared_cr": float(reg.rvalue ** 2),
+                "rmse_alpha": rmse_alpha,
+                "aicc": aicc_alpha,
+                "ea_vs_kas_pct": ea_dev_pct,
             }
         )
     rows.sort(key=lambda r: float(r["aicc"]))
     return rows
+
+
+def estimate_biopolymer_burnout_temp_c(
+    biopolymer_activation_ea_kj_mol: float,
+    peak_decomp_c: float,
+    dwell_time_min: float = 30.0,
+) -> float:
+    """Estimate minimum annealing temperature (C) for >=98% biopolymer burnout from TGA peak."""
+    if peak_decomp_c <= 250.0:
+        return 380.0
+    # Empirical Arrhenius shift from peak loss (~10 C/min ramp) to isothermal burnout floor
+    shift = 128.0 - 14.0 * np.log10(max(dwell_time_min, 10.0) / 30.0) + 0.05 * (biopolymer_activation_ea_kj_mol - 150.0)
+    return float(np.clip(peak_decomp_c + shift, 380.0, 510.0))
 
 
 def jmak_fraction(

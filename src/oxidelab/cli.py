@@ -14,7 +14,7 @@ import pandas as pd
 from PIL import Image
 
 from oxidelab.bayesian_opt import run_closed_loop_bo_benchmark
-from oxidelab.config import PipelineConfig
+from oxidelab.config import MATERIAL_SYSTEMS, PipelineConfig
 from oxidelab.dashboard import export_interactive_digital_twin_html
 from oxidelab.data_generator import generate_benchmark_bundle
 from oxidelab.doe import generate_lhs_doe_plan
@@ -32,7 +32,7 @@ from oxidelab.visualization import (
     plot_tga_kinetics,
     plot_xrd_and_tauc,
 )
-from oxidelab.xrd_analysis import analyze_tio2_xrd
+from oxidelab.xrd_analysis import analyze_azo_xrd, analyze_tio2_xrd
 
 
 def _load_tga_curves(csv_path: Path) -> Dict[float, Dict[str, np.ndarray]]:
@@ -72,27 +72,35 @@ def run_full_pipeline(config: PipelineConfig) -> Dict[str, object]:
     doe_csv = config.reports_dir / "doe_batch_plan.csv"
     doe_df.to_csv(doe_csv, index=False)
 
-    # 3. Multi heating rate TGA kinetics and Coats Redfern screening
+    # 3. Multi heating rate TGA kinetics and common scale Coats Redfern screening
     tga_curves = _load_tga_curves(bundle.raw_signal_paths["tga_csv"])
     iso = run_isoconversional_kinetics(tga_curves)
     cr_rows = coats_redfern_screen(
         tga_curves[10.0]["temp_c"],
         tga_curves[10.0]["mass_pct"],
         heating_rate_c_min=10.0,
+        reference_ea_kj_mol=float(np.nanmean(iso.kas_ea_kj_mol)),
     )
     pd.DataFrame(cr_rows).to_csv(config.reports_dir / "coats_redfern_ranking.csv", index=False)
 
-    # 4. XRD phase deconvolution, Williamson Hall, and UV Vis Tauc extraction
+    # 4. XRD phase deconvolution, Williamson Hall, and host matched UV Vis Tauc extraction
+    mat_cfg = MATERIAL_SYSTEMS[config.material_system]
     xrd_df = pd.read_csv(bundle.raw_signal_paths["xrd_csv"])
-    xrd_res = analyze_tio2_xrd(
-        xrd_df["two_theta_deg"].to_numpy(dtype=float),
-        xrd_df["intensity_counts"].to_numpy(dtype=float),
-    )
+    if config.material_system == "azo":
+        xrd_res = analyze_azo_xrd(
+            xrd_df["two_theta_deg"].to_numpy(dtype=float),
+            xrd_df["intensity_counts"].to_numpy(dtype=float),
+        )
+    else:
+        xrd_res = analyze_tio2_xrd(
+            xrd_df["two_theta_deg"].to_numpy(dtype=float),
+            xrd_df["intensity_counts"].to_numpy(dtype=float),
+        )
     uv_df = pd.read_csv(bundle.raw_signal_paths["uvvis_csv"])
     tauc_res = extract_tauc_bandgap(
         uv_df["wavelength_nm"].to_numpy(dtype=float),
         uv_df["absorbance"].to_numpy(dtype=float),
-        transition_type="indirect",
+        transition_type=mat_cfg.tauc_transition_type,
     )
 
     # 5. FESEM watershed segmentation and HRTEM 2D FFT lattice spacing
@@ -112,8 +120,13 @@ def run_full_pipeline(config: PipelineConfig) -> Dict[str, object]:
     )
     ml_res.ablation_df.to_csv(config.reports_dir / "ml_ablation_metrics.csv", index=False)
 
-    # 7. Closed loop multi objective Bayesian Optimization
-    bo_res = run_closed_loop_bo_benchmark(bundle.lab_doe_df, config=config, n_recommend=5)
+    # 7. Closed loop multi objective Bayesian Optimization (multi fidelity + burnout gate)
+    bo_res = run_closed_loop_bo_benchmark(
+        bundle.lab_doe_df,
+        config=config,
+        literature_df=bundle.literature_df,
+        n_recommend=5,
+    )
     bo_res.convergence_df.to_csv(config.reports_dir / "bo_convergence.csv", index=False)
     bo_res.pareto_df.to_csv(config.reports_dir / "pareto_frontier.csv", index=False)
     bo_res.next_batch_df.to_csv(config.reports_dir / "recommended_next_batch.csv", index=False)
@@ -205,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_xrd = sub.add_parser("analyze-xrd", help="Run XRD deconvolution and Williamson Hall analysis")
     p_xrd.add_argument("csv_path", type=Path)
+    p_xrd.add_argument("--system", choices=["tio2", "azo"], default="tio2")
 
     p_sem = sub.add_parser("analyze-sem", help="Run FESEM segmentation and grain size extraction")
     p_sem.add_argument("png_path", type=Path)
@@ -236,12 +250,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "analyze-xrd":
         df = pd.read_csv(args.csv_path)
-        res = analyze_tio2_xrd(df.iloc[:, 0].to_numpy(dtype=float), df.iloc[:, 1].to_numpy(dtype=float))
+        if args.system == "azo":
+            res = analyze_azo_xrd(df.iloc[:, 0].to_numpy(dtype=float), df.iloc[:, 1].to_numpy(dtype=float))
+        else:
+            res = analyze_tio2_xrd(df.iloc[:, 0].to_numpy(dtype=float), df.iloc[:, 1].to_numpy(dtype=float))
         print(
             json.dumps(
                 {
+                    "material_system": res.material_system,
                     "rutile_fraction": res.rutile_fraction,
                     "anatase_fraction": res.anatase_fraction,
+                    "texture_002": res.texture_002,
                     "scherrer_mean_nm": res.scherrer_mean_nm,
                     "wh_size_nm": res.wh_crystallite_size_nm,
                     "wh_microstrain": res.wh_microstrain,

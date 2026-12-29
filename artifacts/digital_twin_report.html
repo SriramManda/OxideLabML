@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OxideLabML Process Digital Twin</title>
   <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; background: #f4f7fb; color: #162436; }
+    body { font-family: system-ui, Segoe UI, sans-serif; margin: 0; background: #f4f7fb; color: #162436; }
     header { background: linear-gradient(120deg, #1b365d, #007777); color: #fff; padding: 28px 36px; }
     header h1 { margin: 0 0 6px 0; font-size: 26px; }
     header p { margin: 0; opacity: 0.92; }
@@ -18,60 +18,72 @@
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }
     th { background: #eef3f9; color: #1b365d; font-weight: 600; }
-    .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 16px; }
     .slider label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; font-weight: 600; }
-    input[type=range] { width: 100%; accent-color: #007777; }
-    .simout { background: #eef7f7; border-left: 4px solid #007777; padding: 14px 18px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 24px; }
+    input[type=range], select { width: 100%; accent-color: #007777; padding: 4px; }
+    .simout { background: #eef7f7; border-left: 4px solid #007777; padding: 14px 18px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 22px; }
     .note { font-size: 12px; color: #52606d; margin-top: 10px; }
   </style>
 </head>
 <body>
   <header>
-    <h1>OxideLabML Process Digital Twin</h1>
-    <p>Physics informed semiconductor phase transformation, characterization metrology, and Bayesian Optimization explorer</p>
+    <h1>OxideLabML Process Digital Twin (TIO2)</h1>
+    <p>Physics informed phase transformation, characterization metrology, and Bayesian Optimization explorer</p>
   </header>
   <div class="wrap">
     <div class="grid">
-      <div class="card"><div class="label">GPR OOF R2</div><div class="kpi">0.602</div><div>95% interval coverage: 89.3%</div></div>
-      <div class="card"><div class="label">TGA Kissinger Ea</div><div class="kpi">144.7</div><div>kJ/mol (R2 = 0.9998)</div></div>
-      <div class="card"><div class="label">XRD Rutile Phase</div><div class="kpi">28.9%</div><div>Williamson Hall D = 20.4 nm</div></div>
-      <div class="card"><div class="label">BO Hypervolume Gain</div><div class="kpi">+41.7%</div><div>Versus strongest baseline</div></div>
+      <div class="card"><div class="label">GPR OOF R2</div><div class="kpi">0.596</div><div>95% interval coverage: 92.9%</div></div>
+      <div class="card"><div class="label">TGA Kissinger Ea</div><div class="kpi">166.6</div><div>kJ/mol (R2 = 0.9993)</div></div>
+      <div class="card"><div class="label">XRD Dominant Phase</div><div class="kpi">28.9%</div><div>Williamson Hall D = 20.4 nm</div></div>
+      <div class="card"><div class="label">BO Hypervolume Gain</div><div class="kpi">+42.8%</div><div>Versus strongest baseline</div></div>
     </div>
 
     <div class="card" style="margin-bottom:24px;">
-      <h2>Interactive Thermal Budget and Phase Estimator</h2>
+      <h2>Interactive Thermal Budget and Burnout Feasibility Estimator</h2>
       <div class="sliders">
         <div class="slider">
-          <label><span>Calcination Temp</span><span id="tv">520 °C</span></label>
+          <label><span>Dopant</span></label>
+          <select id="dopSel"><option value='none'>none</option><option value='Fe'>Fe</option><option value='Nb'>Nb</option><option value='Cu'>Cu</option><option value='N'>N</option><option value='Al'>Al</option></select>
+        </div>
+        <div class="slider">
+          <label><span>Dopant Loading</span><span id="dpv">2.0 at%</span></label>
+          <input id="dopPct" type="range" min="0" max="5" step="0.2" value="2.0" />
+        </div>
+        <div class="slider">
+          <label><span>Biopolymer</span></label>
+          <select id="bioSel"><option value='none'>none</option><option value='chitosan'>chitosan</option><option value='PVA'>PVA</option><option value='cellulose_nc'>cellulose_nc</option></select>
+        </div>
+        <div class="slider">
+          <label><span>Biopolymer Loading</span><span id="bv">5.0 wt%</span></label>
+          <input id="bio" type="range" min="0" max="12" step="0.5" value="5" />
+        </div>
+        <div class="slider">
+          <label><span>Calcination Temp</span><span id="tv">520 C</span></label>
           <input id="temp" type="range" min="380" max="760" step="5" value="520" />
         </div>
         <div class="slider">
-          <label><span>Ramp Rate</span><span id="rv">8.0 °C/min</span></label>
+          <label><span>Ramp Rate</span><span id="rv">8.0 C/min</span></label>
           <input id="ramp" type="range" min="2" max="15" step="0.5" value="8" />
         </div>
         <div class="slider">
           <label><span>Dwell Time</span><span id="dv">90 min</span></label>
           <input id="dwell" type="range" min="30" max="240" step="5" value="90" />
         </div>
-        <div class="slider">
-          <label><span>Biopolymer Loading</span><span id="bv">5.0 wt%</span></label>
-          <input id="bio" type="range" min="0" max="12" step="0.5" value="5" />
-        </div>
       </div>
       <div class="simout">
         <div><strong>Est. Rutile Fraction:</strong> <span id="outR">0%</span></div>
         <div><strong>Est. Grain Size:</strong> <span id="outG">0 nm</span></div>
         <div><strong>Est. Furnace Energy:</strong> <span id="outE">0 kWh/kg</span></div>
-        <div><strong>Total Cycle Time:</strong> <span id="outC">0 min</span></div>
+        <div><strong>Burnout Gate:</strong> <span id="outB">PASS</span></div>
       </div>
-      <div class="note">Interactive estimator mirrors the JMAK transformation, grain growth pinning, and thermal budget equations bundled with synthetic mechanistic benchmark data.</div>
+      <div class="note">Synchronized directly with Python constants in src/oxidelab/config.py and thermo_kinetics.py.</div>
     </div>
 
     <div class="card" style="margin-bottom:24px;">
       <h2>Recommended Next Batch Semiconductor Recipes</h2>
       <table>
         <thead><tr><th>Dopant</th><th>Biopolymer</th><th>Temp</th><th>Ramp</th><th>Dwell</th><th>Pred Score</th><th>Energy</th></tr></thead>
-        <tbody><tr><td>Cu (2.15%)</td><td>chitosan (5.9%)</td><td>408 °C</td><td>10.4 °C/min</td><td>32 min</td><td><b>0.706</b> ± 0.163</td><td>16.7 kWh/kg (+76.2%)</td></tr><tr><td>Cu (0.78%)</td><td>PVA (7.1%)</td><td>423 °C</td><td>6.8 °C/min</td><td>34 min</td><td><b>0.704</b> ± 0.161</td><td>24.7 kWh/kg (+64.7%)</td></tr><tr><td>Fe (2.04%)</td><td>cellulose_nc (6.9%)</td><td>380 °C</td><td>13.4 °C/min</td><td>68 min</td><td><b>0.643</b> ± 0.171</td><td>18.2 kWh/kg (+74.0%)</td></tr><tr><td>Fe (1.01%)</td><td>PVA (1.6%)</td><td>393 °C</td><td>5.0 °C/min</td><td>48 min</td><td><b>0.630</b> ± 0.171</td><td>29.3 kWh/kg (+58.2%)</td></tr><tr><td>Nb (4.97%)</td><td>PVA (5.0%)</td><td>381 °C</td><td>8.2 °C/min</td><td>54 min</td><td><b>0.596</b> ± 0.183</td><td>20.9 kWh/kg (+70.1%)</td></tr></tbody>
+        <tbody><tr><td>N (3.61%)</td><td>none (0.0%)</td><td>402 C</td><td>8.6 C/min</td><td>52 min</td><td><b>0.837</b> +/- 0.102</td><td>21.8 kWh/kg (+68.9%)</td></tr><tr><td>N (4.67%)</td><td>none (0.0%)</td><td>399 C</td><td>14.6 C/min</td><td>182 min</td><td><b>0.795</b> +/- 0.080</td><td>37.6 kWh/kg (+46.2%)</td></tr><tr><td>N (0.35%)</td><td>none (0.0%)</td><td>388 C</td><td>14.3 C/min</td><td>112 min</td><td><b>0.700</b> +/- 0.095</td><td>25.2 kWh/kg (+63.9%)</td></tr><tr><td>none (0.00%)</td><td>none (0.0%)</td><td>390 C</td><td>6.7 C/min</td><td>58 min</td><td><b>0.674</b> +/- 0.085</td><td>25.2 kWh/kg (+64.0%)</td></tr><tr><td>N (0.67%)</td><td>none (0.0%)</td><td>387 C</td><td>11.6 C/min</td><td>177 min</td><td><b>0.709</b> +/- 0.087</td><td>37.2 kWh/kg (+46.8%)</td></tr></tbody>
       </table>
     </div>
 
@@ -79,84 +91,102 @@
       <h2>Top Model Ablation Leaderboard</h2>
       <table>
         <thead><tr><th>Feature Regime</th><th>Model</th><th>RMSE</th><th>MAE</th><th>R2</th></tr></thead>
-        <tbody><tr><td>Multi Fidelity Physics</td><td>RandomForest</td><td>0.0837</td><td>0.0603</td><td>0.7897</td></tr><tr><td>Multi Fidelity Physics</td><td>LightGBM</td><td>0.0914</td><td>0.0639</td><td>0.7493</td></tr><tr><td>Multi Fidelity Physics</td><td>XGBoost</td><td>0.0921</td><td>0.0668</td><td>0.7455</td></tr><tr><td>Multi Fidelity Physics</td><td>GradientBoosting</td><td>0.0949</td><td>0.0630</td><td>0.7293</td></tr><tr><td>Multi Fidelity Physics</td><td>CatBoost</td><td>0.0958</td><td>0.0674</td><td>0.7243</td></tr><tr><td>Multi Fidelity Physics</td><td>SVR_RBF</td><td>0.1147</td><td>0.0833</td><td>0.6051</td></tr><tr><td>Physics Informed</td><td>XGBoost</td><td>0.1153</td><td>0.0845</td><td>0.6009</td></tr><tr><td>Physics Informed</td><td>GradientBoosting</td><td>0.1316</td><td>0.0923</td><td>0.4802</td></tr></tbody>
+        <tbody><tr><td>Multi Fidelity Physics</td><td>RandomForest</td><td>0.0926</td><td>0.0678</td><td>0.6700</td></tr><tr><td>Multi Fidelity Physics</td><td>CatBoost</td><td>0.0947</td><td>0.0677</td><td>0.6548</td></tr><tr><td>Multi Fidelity Physics</td><td>XGBoost</td><td>0.0979</td><td>0.0696</td><td>0.6313</td></tr><tr><td>Multi Fidelity Physics</td><td>GradientBoosting</td><td>0.1014</td><td>0.0734</td><td>0.6033</td></tr><tr><td>Multi Fidelity Physics</td><td>LightGBM</td><td>0.1022</td><td>0.0748</td><td>0.5985</td></tr><tr><td>Multi Fidelity Physics</td><td>GPR_Matern</td><td>0.1060</td><td>0.0844</td><td>0.5682</td></tr><tr><td>Multi Fidelity Physics</td><td>SVR_RBF</td><td>0.1137</td><td>0.0948</td><td>0.5023</td></tr><tr><td>Physics Informed</td><td>LightGBM</td><td>0.1204</td><td>0.0859</td><td>0.4253</td></tr></tbody>
       </table>
     </div>
 
     <div class="card">
       <h2>Machine Readable Run Summary</h2>
       <pre style="overflow:auto; background:#f8fafc; padding:12px; border-radius:6px; font-size:12px;">{
-  "data_origin": "synthetic_mechanistic_benchmark",
-  "material_system": "tio2",
-  "seed": 42,
-  "n_literature_samples": 220,
-  "n_lab_doe_samples": 28,
-  "kissinger_ea_kj_mol": 144.65,
-  "kissinger_r2": 0.99979,
-  "ofw_mean_ea_kj_mol": 165.71,
-  "kas_mean_ea_kj_mol": 163.67,
-  "friedman_mean_ea_kj_mol": 164.3,
-  "best_coats_redfern_model": "A3",
-  "xrd_rutile_fraction": 0.2892,
-  "xrd_scherrer_nm": 13.12,
-  "xrd_wh_size_nm": 20.35,
-  "xrd_wh_microstrain": 0.00328,
-  "tauc_bandgap_ev": 2.924,
-  "tauc_urbach_mev": 148.3,
-  "fesem_n_grains": 124,
-  "fesem_mean_diam_nm": 20.71,
-  "fesem_truth_mean_diam_nm": 20.98,
-  "fesem_porosity_pct": 54.51,
-  "hrtem_d_spacing_a": 3.55,
-  "hrtem_matched_plane": "Anatase (101)",
-  "hrtem_error_pct": 0.85,
-  "best_ml_regime": "Multi_Fidelity_Physics",
-  "best_ml_model": "RandomForest",
-  "best_ml_rmse": 0.0837,
-  "best_ml_r2": 0.7897,
-  "gpr_rmse": 0.1151,
-  "gpr_r2": 0.6021,
-  "gpr_picp_95": 0.8929,
-  "gpr_nlpd": -0.737,
-  "top_shap_feature": "thermal_budget_index",
-  "bo_final_hv": 0.4026,
-  "lhs_final_hv": 0.284,
-  "random_final_hv": 0.2618,
-  "bo_hv_gain_pct": 41.74,
-  "top_recommended_temp_c": 407.9,
-  "top_recommended_dopant": "Cu",
-  "top_recommended_biopolymer": "chitosan",
-  "top_recommended_energy_savings_pct": 76.2
+  &quot;data_origin&quot;: &quot;synthetic_mechanistic_benchmark&quot;,
+  &quot;material_system&quot;: &quot;tio2&quot;,
+  &quot;seed&quot;: 42,
+  &quot;n_literature_samples&quot;: 220,
+  &quot;n_lab_doe_samples&quot;: 28,
+  &quot;kissinger_ea_kj_mol&quot;: 166.55,
+  &quot;kissinger_r2&quot;: 0.99928,
+  &quot;ofw_mean_ea_kj_mol&quot;: 165.71,
+  &quot;kas_mean_ea_kj_mol&quot;: 163.67,
+  &quot;friedman_mean_ea_kj_mol&quot;: 164.47,
+  &quot;best_coats_redfern_model&quot;: &quot;F1&quot;,
+  &quot;xrd_rutile_fraction&quot;: 0.2892,
+  &quot;xrd_scherrer_nm&quot;: 13.12,
+  &quot;xrd_wh_size_nm&quot;: 20.35,
+  &quot;xrd_wh_microstrain&quot;: 0.00328,
+  &quot;tauc_bandgap_ev&quot;: 2.924,
+  &quot;tauc_urbach_mev&quot;: 127.9,
+  &quot;fesem_n_grains&quot;: 124,
+  &quot;fesem_mean_diam_nm&quot;: 20.71,
+  &quot;fesem_truth_mean_diam_nm&quot;: 20.98,
+  &quot;fesem_porosity_pct&quot;: 54.51,
+  &quot;hrtem_d_spacing_a&quot;: 3.519,
+  &quot;hrtem_matched_plane&quot;: &quot;Anatase (101)&quot;,
+  &quot;hrtem_error_pct&quot;: 0.04,
+  &quot;best_ml_regime&quot;: &quot;Multi_Fidelity_Physics&quot;,
+  &quot;best_ml_model&quot;: &quot;RandomForest&quot;,
+  &quot;best_ml_rmse&quot;: 0.0926,
+  &quot;best_ml_r2&quot;: 0.67,
+  &quot;gpr_rmse&quot;: 0.1026,
+  &quot;gpr_r2&quot;: 0.5957,
+  &quot;gpr_picp_95&quot;: 0.9286,
+  &quot;gpr_nlpd&quot;: -0.9004,
+  &quot;top_shap_feature&quot;: &quot;calcination_temp_c&quot;,
+  &quot;bo_final_hv&quot;: 0.3333,
+  &quot;lhs_final_hv&quot;: 0.2312,
+  &quot;random_final_hv&quot;: 0.2333,
+  &quot;bo_hv_gain_pct&quot;: 42.82,
+  &quot;top_recommended_temp_c&quot;: 401.9,
+  &quot;top_recommended_dopant&quot;: &quot;N&quot;,
+  &quot;top_recommended_biopolymer&quot;: &quot;none&quot;,
+  &quot;top_recommended_energy_savings_pct&quot;: 68.9
 }</pre>
     </div>
   </div>
   <script>
+    const BASE_EA = 235.0;
+    const BASE_QG = 118.0;
+    const DOP = {"none": {"drag": 1.0, "shift_ea": 0.0}, "Fe": {"drag": 1.35, "shift_ea": -18.0}, "Nb": {"drag": 1.65, "shift_ea": 36.0}, "Cu": {"drag": 1.48, "shift_ea": -26.0}, "N": {"drag": 1.22, "shift_ea": 14.0}, "Al": {"drag": 1.55, "shift_ea": 28.0}};
+    const BIO = {"none": {"pin": 0.0, "burnout_c": 380.0}, "chitosan": {"pin": 0.42, "burnout_c": 432.4}, "PVA": {"pin": 0.31, "burnout_c": 465.1}, "cellulose_nc": {"pin": 0.51, "burnout_c": 477.9}};
     function updateSim() {
+      const dKey = document.getElementById('dopSel').value;
+      const bKey = document.getElementById('bioSel').value;
+      const dp = dKey === 'none' ? 0 : parseFloat(document.getElementById('dopPct').value);
+      const B = bKey === 'none' ? 0 : parseFloat(document.getElementById('bio').value);
       const T = parseFloat(document.getElementById('temp').value);
       const R = parseFloat(document.getElementById('ramp').value);
       const D = parseFloat(document.getElementById('dwell').value);
-      const B = parseFloat(document.getElementById('bio').value);
-      document.getElementById('tv').textContent = T.toFixed(0) + ' °C';
-      document.getElementById('rv').textContent = R.toFixed(1) + ' °C/min';
-      document.getElementById('dv').textContent = D.toFixed(0) + ' min';
+      document.getElementById('dpv').textContent = dp.toFixed(1) + ' at%';
       document.getElementById('bv').textContent = B.toFixed(1) + ' wt%';
+      document.getElementById('tv').textContent = T.toFixed(0) + ' C';
+      document.getElementById('rv').textContent = R.toFixed(1) + ' C/min';
+      document.getElementById('dv').textContent = D.toFixed(0) + ' min';
+      const frac = Math.min(1.4, Math.max(0.0, dp / 5.0));
+      const bFrac = Math.min(1.5, Math.max(0.0, B / 10.0));
+      const drag = 1.0 + (DOP[dKey].drag - 1.0) * frac;
+      const pinIdx = BIO[bKey].pin * bFrac;
       const tk = T + 273.15;
       const eqT = D + 35.0 / Math.max(R, 1.0);
-      const ea = (235.0 + 3.0 * (B / 10.0)) * 1000.0;
+      const ea = (BASE_EA + DOP[dKey].shift_ea * Math.min(frac, 1.0) + 12.0 * pinIdx) * 1000.0;
       const k = 2.4e13 * Math.exp(-ea / (8.31446 * tk));
       const rut = 1.0 - Math.exp(-Math.pow(k * eqT, 1.85));
-      const pin = 1.0 + 0.65 * (B / 10.0);
-      const d3 = Math.pow(6.8, 3) + (1.35e11 / pin) * eqT * Math.exp(-118000.0 / (8.31446 * tk));
+      const effK0 = 1.35e11 / Math.max(drag * (1.0 + 1.8 * pinIdx), 0.1);
+      const d3 = Math.pow(6.2, 3) + effK0 * eqT * Math.exp(-(BASE_QG * 1000.0) / (8.31446 * tk));
       const g = Math.pow(d3, 1.0 / 3.0);
       const rampT = Math.max(T - 25.0, 0) / Math.max(R, 0.1);
       const duty = Math.min(0.95, Math.max(0.15, (T - 25.0) / 1000.0));
       const kwh = (2.4 * duty * (rampT + 0.55 * D) / 60.0) / 0.05;
+      const minBurn = B > 0 ? BIO[bKey].burnout_c : 380.0;
+      const pass = T >= minBurn;
       document.getElementById('outR').textContent = (rut * 100).toFixed(1) + '%';
       document.getElementById('outG').textContent = g.toFixed(1) + ' nm';
       document.getElementById('outE').textContent = kwh.toFixed(1) + ' kWh/kg';
-      document.getElementById('outC').textContent = (rampT + D).toFixed(0) + ' min';
+      const ob = document.getElementById('outB');
+      ob.textContent = pass ? 'PASS (>=' + minBurn.toFixed(0) + ' C)' : 'CHAR RISK (need >=' + minBurn.toFixed(0) + ' C)';
+      ob.style.color = pass ? '#007777' : '#b2182b';
     }
-    ['temp', 'ramp', 'dwell', 'bio'].forEach(id => document.getElementById(id).addEventListener('input', updateSim));
+    ['dopSel', 'dopPct', 'bioSel', 'bio', 'temp', 'ramp', 'dwell'].forEach(id => document.getElementById(id).addEventListener('input', updateSim));
+    document.getElementById('bioSel').value = 'chitosan';
+    document.getElementById('dopSel').value = 'Cu';
     updateSim();
   </script>
 </body>

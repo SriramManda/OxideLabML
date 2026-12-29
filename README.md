@@ -55,19 +55,20 @@ All metrics below come directly from running `python3 -m oxidelab run --seed 42`
 
 | Stage | Metric | Result | Reference or Baseline |
 | :--- | :--- | :--- | :--- |
-| TGA Kinetics | OFW / KAS / Friedman mean Ea | `165.7 / 163.7 / 164.3 kJ/mol` | True `164.0 kJ/mol` |
-| TGA Kinetics | Kissinger peak Ea | `144.7 kJ/mol` (`R2 = 0.9998`) | Single peak shift check |
+| TGA Kinetics | OFW / KAS / Friedman mean Ea | `165.7 / 163.7 / 164.5 kJ/mol` | True `164.0 kJ/mol` |
+| TGA Kinetics | Kissinger peak Ea | `166.6 kJ/mol` (`R2 = 0.9993`) | `1.55%` error (subgrid peak) |
+| TGA Mechanism | Coats Redfern common alpha AICc | `F1` ranked #1 (`rmse_alpha = 0.0049`) | `A3` demoted to #6 (`0.0588`) |
 | XRD Metrology | Spurr Myers rutile fraction | `28.9%` | True `28.0%` |
 | XRD Microstructure | Williamson Hall size and strain | `20.4 nm`, `0.0033` | True `17.5 nm`, `0.0024` |
-| Optical Tauc | Indirect band gap / Urbach tail | `2.92 eV` / `148 meV` | True `2.96 eV` |
+| Optical Tauc | Indirect band gap / Urbach tail | `2.92 eV` / `128 meV` | True `2.96 eV` (weighted Urbach) |
 | FESEM CV | Detected grains / mean diameter | `124` grains / `20.71 nm` | True `125` / `20.98 nm` |
-| HRTEM 2D FFT | Dominant lattice spacing | `3.550 A` (`Anatase (101)`) | `0.85%` error vs `3.520 A` |
-| ML Ablation | Best multi fidelity physics RMSE / R2 | `0.0837` / `0.7897` (RandomForest) | Best processing only: `0.1501` / `0.3230` (XGBoost) |
-| GPR Calibration | 95% interval coverage / NLPD | `89.3%` / `0.737` negative | Out of fold lab cohort |
-| Explainability | Top KernelSHAP driver | `thermal_budget_index` | Exact efficiency axiom tested |
-| Active Learning | ParEGO BO final hypervolume | `0.4026` | `+41.7%` vs LHS `0.2840` and Random `0.2618` |
+| HRTEM 2D FFT | Dominant lattice spacing | `3.519 A` (`Anatase (101)`) | `0.04%` error vs `3.520 A` |
+| ML Ablation (5x3 CV) | Best multi fidelity physics RMSE / R2 | `0.0926` / `0.6700` (RandomForest) | Best processing only: `0.1396` / `0.2514` (SVR_RBF) |
+| GPR Calibration | 95% interval coverage / NLPD | `92.9%` / `0.900` negative | Heteroscedastic multi fidelity GPR |
+| Explainability | Top KernelSHAP driver | `calcination_temp_c` | Exact efficiency axiom tested |
+| Active Learning | ParEGO BO final hypervolume | `0.3333` | `+42.8%` vs Random `0.2333` and LHS `0.2312` |
 
-Adding Materials Studio physics descriptors and multi fidelity literature weighting reduced cross validated RMSE by **44.2%** relative to processing parameters alone.
+Adding Materials Studio physics descriptors and heteroscedastic multi fidelity literature weighting reduced 15 fold repeated cross validated RMSE by **33.6%** relative to processing parameters alone, with **0** solver warnings and full `TiO2` plus hexagonal `AZO` wurtzite support.
 
 ## Generated Figures
 
@@ -130,15 +131,17 @@ streamlit run app_streamlit.py
 
 ## Verification
 
-Unit tests in `tests/` verify exact physical and statistical invariants across 15 test cases:
+Unit tests in `tests/` verify exact physical and statistical invariants across 20 test cases:
 
-* Multi rate TGA activation energy recovery across Kissinger, OFW, and KAS
-* JMAK Avrami exponent recovery and Kröger Vink charge neutrality conservation
-* Spurr Myers limits, exact tetragonal lattice refinement, and XRD phase recovery
-* FESEM grain diameter recovery and HRTEM 2D FFT plane matching
-* Tauc band gap extraction, Materials Studio log parsers, and scissors calibration
-* KernelSHAP efficiency axiom (`base + sum(phi) == f(x)` within `1e-6`)
-* Exact 2D Pareto non dominated sorting, hypervolume integration, DoE stoichiometry, and full pipeline smoke test
+* Multi rate TGA activation energy recovery (`Kissinger < 4%` error via subgrid peak interpolation)
+* Common alpha space Coats Redfern `AICc` ranking selecting `F1` over `A3`
+* Exact `CASTEP` supercell stoichiometry (`48` atom `Ti15NbO32` and `32` atom `Zn15AlO16`)
+* Host oxygen vacancy anchoring and anionic `N3-` substitution on the `O2-` sublattice
+* `JMAK` Avrami exponent recovery and `Kröger Vink` charge neutrality conservation
+* `Spurr Myers` limits, tetragonal `TiO2`, and hexagonal wurtzite `AZO` XRD refinement
+* `FESEM` grain diameter plus porosity recovery and zero padded `HRTEM` `FFT` (`< 0.6%` error)
+* Indirect and direct `Tauc` band gap extraction, Materials Studio parsers, and scissors shift
+* `KernelSHAP` efficiency axiom (`base + sum(phi) == f(x)` within `1e-6`), HTML escaping, burnout gate, and `TiO2`/`AZO` end to end smoke tests
 
 ## Citation and License
 

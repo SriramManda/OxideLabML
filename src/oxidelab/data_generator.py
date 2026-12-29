@@ -33,11 +33,12 @@ from oxidelab.optical_electrical import (
 )
 from oxidelab.thermo_kinetics import (
     compute_thermal_budget,
+    estimate_biopolymer_burnout_temp_c,
     grain_size_evolution,
     jmak_fraction,
     simulate_tga_curve,
 )
-from oxidelab.xrd_analysis import simulate_tio2_xrd
+from oxidelab.xrd_analysis import simulate_azo_xrd, simulate_tio2_xrd
 
 
 @dataclass
@@ -160,14 +161,26 @@ def _simulate_sample_outcomes(
     log_cond = -4.2 + ov_bonus + donor_bonus + 0.45 * anatase_obs - 0.012 * abs(grain_obs - 24.0) - defect_penalty
     log_cond_obs = float(log_cond + rng.normal(0.0, 0.28 * noise_scale))
 
+    burnout_min_c = (
+        estimate_biopolymer_burnout_temp_c(bio.activation_energy_kj_mol, bio.decomposition_peak_c, dwell_time_min)
+        if biopolymer_wt_pct > 0.0
+        else 380.0
+    )
+    burnout_feasible = float(calcination_temp_c >= burnout_min_c)
+    char_penalty = 0.0 if burnout_feasible > 0.5 else float(np.clip((burnout_min_c - calcination_temp_c) / 140.0, 0.0, 0.35))
+
     budget = compute_thermal_budget(calcination_temp_c, ramp_rate_c_min, dwell_time_min)
-    perf_score = semiconductor_performance_score(
-        bandgap_ev=bandgap_obs,
-        anatase_fraction=anatase_obs,
-        grain_size_nm=grain_obs,
-        microstrain=strain_obs,
-        target_bandgap_ev=target_bandgap_ev,
-        target_grain_nm=target_grain_size_nm,
+    perf_score = max(
+        0.0,
+        semiconductor_performance_score(
+            bandgap_ev=bandgap_obs,
+            anatase_fraction=anatase_obs,
+            grain_size_nm=grain_obs,
+            microstrain=strain_obs,
+            target_bandgap_ev=target_bandgap_ev,
+            target_grain_nm=target_grain_size_nm,
+        )
+        - char_penalty,
     )
 
     return {
@@ -179,12 +192,14 @@ def _simulate_sample_outcomes(
         "microstrain": strain_obs,
         "bandgap_ev": bandgap_obs,
         "tga_ea_kj_mol": tga_ea_obs,
+        "burnout_min_temp_c": float(burnout_min_c),
+        "burnout_feasible": burnout_feasible,
         "porosity_pct": porosity_obs,
         "log10_conductivity_s_cm": log_cond_obs,
         "thermal_budget_index": budget["thermal_budget_index"],
         "estimated_kwh_per_kg": budget["estimated_kwh_per_kg"],
         "total_cycle_min": budget["total_cycle_min"],
-        "performance_score": perf_score,
+        "performance_score": float(perf_score),
     }
 
 
@@ -286,12 +301,14 @@ def generate_benchmark_bundle(config: PipelineConfig) -> BenchmarkDatasetBundle:
     config.ensure_dirs()
     rng = np.random.default_rng(config.seed)
 
+    dopants_sys = ("none", "Al", "Fe", "Cu", "N") if config.material_system == "azo" else ("none", "Fe", "Nb", "Cu", "N")
     lit_df = _sample_cohort(
         n_samples=config.n_literature_samples,
         config=config,
         source_tag="literature_prior",
         noise_scale=1.65,
         seed=config.seed + 101,
+        dopants=dopants_sys,
     )
     lab_df = _sample_cohort(
         n_samples=config.n_lab_doe_samples,
@@ -299,6 +316,7 @@ def generate_benchmark_bundle(config: PipelineConfig) -> BenchmarkDatasetBundle:
         source_tag="lab_doe",
         noise_scale=0.55,
         seed=config.seed + 202,
+        dopants=dopants_sys,
     )
 
     lit_csv = config.data_dir / "literature_prior.csv"
@@ -334,24 +352,45 @@ def generate_benchmark_bundle(config: PipelineConfig) -> BenchmarkDatasetBundle:
     tga_path = config.raw_signals_dir / "tga_multirate_chitosan_tio2.csv"
     pd.concat(tga_rows, ignore_index=True).to_csv(tga_path, index=False)
 
-    # 2. Representative XRD spectrum (mixed anatase + rutile doped TiO2)
+    # 2. Representative XRD spectrum (host specific: anatase/rutile TiO2 or wurtzite AZO)
+    mat_cfg = MATERIAL_SYSTEMS[config.material_system]
     tt = np.linspace(20.0, 70.0, 1200)
-    xrd_int = simulate_tio2_xrd(
-        two_theta_deg=tt,
-        rutile_fraction=0.28,
-        crystallite_size_nm=17.5,
-        microstrain=0.0024,
-        dopant_shift_deg=-0.06,
-        noise_level=10.0,
-        rng=rng,
-    )
-    xrd_path = config.raw_signals_dir / "xrd_sample_doped_tio2.csv"
+    if config.material_system == "azo":
+        xrd_int = simulate_azo_xrd(
+            two_theta_deg=tt,
+            crystallite_size_nm=20.0,
+            microstrain=0.0020,
+            dopant_shift_deg=0.05,
+            c_axis_texture_gain=1.9,
+            noise_level=10.0,
+            rng=rng,
+        )
+        xrd_path = config.raw_signals_dir / "xrd_sample_azo.csv"
+    else:
+        xrd_int = simulate_tio2_xrd(
+            two_theta_deg=tt,
+            rutile_fraction=0.28,
+            crystallite_size_nm=17.5,
+            microstrain=0.0024,
+            dopant_shift_deg=-0.06,
+            noise_level=10.0,
+            rng=rng,
+        )
+        xrd_path = config.raw_signals_dir / "xrd_sample_doped_tio2.csv"
     pd.DataFrame({"two_theta_deg": tt, "intensity_counts": xrd_int}).to_csv(xrd_path, index=False)
 
-    # 3. Representative UV Vis absorbance spectrum
+    # 3. Representative UV Vis absorbance spectrum (indirect for TiO2, direct for AZO)
     wl = np.linspace(260.0, 620.0, 320)
-    uv_abs = simulate_uvvis_absorbance(wl, bandgap_ev=2.96, urbach_mev=92.0, transition_type="indirect", noise_std=0.0025, rng=rng)
-    uv_path = config.raw_signals_dir / "uvvis_sample_doped_tio2.csv"
+    eg_demo = 3.36 if config.material_system == "azo" else 2.96
+    uv_abs = simulate_uvvis_absorbance(
+        wl,
+        bandgap_ev=eg_demo,
+        urbach_mev=92.0,
+        transition_type=mat_cfg.tauc_transition_type,
+        noise_std=0.0025,
+        rng=rng,
+    )
+    uv_path = config.raw_signals_dir / f"uvvis_sample_{config.material_system}.csv"
     pd.DataFrame({"wavelength_nm": wl, "absorbance": uv_abs}).to_csv(uv_path, index=False)
 
     # 4. Calibrated synthetic FESEM and HRTEM PNGs

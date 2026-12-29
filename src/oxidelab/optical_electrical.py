@@ -96,11 +96,15 @@ def extract_tauc_bandgap(
     slope, intercept, r2 = best_fit
     eg_ev = float(-intercept / max(slope, 1e-8))
 
-    # Estimate Urbach tail energy below Eg using clean exponential sub band window
+    # Weighted log linear regression reduces variance distortion in the weak low absorbance tail
     tail_mask = (hv >= eg_ev - 0.30) & (hv <= eg_ev - 0.02) & (abs_val > 0.008)
     if np.sum(tail_mask) >= 5:
-        reg_u = linregress(hv[tail_mask], np.log(abs_val[tail_mask]))
-        eu_mev = float(np.clip(1000.0 / max(reg_u.slope, 1.0), 25.0, 260.0))
+        tx = hv[tail_mask]
+        ty = np.log(abs_val[tail_mask])
+        tw = np.maximum(abs_val[tail_mask] ** 2, 1e-8)
+        coeffs = np.polyfit(tx, ty, deg=1, w=np.sqrt(tw))
+        slope_u = float(coeffs[0])
+        eu_mev = float(np.clip(1000.0 / max(slope_u, 1.0), 25.0, 260.0))
     else:
         eu_mev = 95.0
 

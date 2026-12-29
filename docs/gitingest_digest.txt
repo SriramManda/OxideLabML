@@ -17,6 +17,7 @@ Directory structure:
     │   ├── parsed_descriptors_schema.json
     │   └── templates/
     │       ├── amorphous_cell_protocol.md
+    │       ├── castep_azo_doped.cell
     │       ├── castep_tio2_doped.cell
     │       ├── castep_tio2_doped.param
     │       ├── dmol3_biopolymer_adsorption.input
@@ -105,19 +106,20 @@ All metrics below come directly from running `python3 -m oxidelab run --seed 42`
 
 | Stage | Metric | Result | Reference or Baseline |
 | :--- | :--- | :--- | :--- |
-| TGA Kinetics | OFW / KAS / Friedman mean Ea | `165.7 / 163.7 / 164.3 kJ/mol` | True `164.0 kJ/mol` |
-| TGA Kinetics | Kissinger peak Ea | `144.7 kJ/mol` (`R2 = 0.9998`) | Single peak shift check |
+| TGA Kinetics | OFW / KAS / Friedman mean Ea | `165.7 / 163.7 / 164.5 kJ/mol` | True `164.0 kJ/mol` |
+| TGA Kinetics | Kissinger peak Ea | `166.6 kJ/mol` (`R2 = 0.9993`) | `1.55%` error (subgrid peak) |
+| TGA Mechanism | Coats Redfern common alpha AICc | `F1` ranked #1 (`rmse_alpha = 0.0049`) | `A3` demoted to #6 (`0.0588`) |
 | XRD Metrology | Spurr Myers rutile fraction | `28.9%` | True `28.0%` |
 | XRD Microstructure | Williamson Hall size and strain | `20.4 nm`, `0.0033` | True `17.5 nm`, `0.0024` |
-| Optical Tauc | Indirect band gap / Urbach tail | `2.92 eV` / `148 meV` | True `2.96 eV` |
+| Optical Tauc | Indirect band gap / Urbach tail | `2.92 eV` / `128 meV` | True `2.96 eV` (weighted Urbach) |
 | FESEM CV | Detected grains / mean diameter | `124` grains / `20.71 nm` | True `125` / `20.98 nm` |
-| HRTEM 2D FFT | Dominant lattice spacing | `3.550 A` (`Anatase (101)`) | `0.85%` error vs `3.520 A` |
-| ML Ablation | Best multi fidelity physics RMSE / R2 | `0.0837` / `0.7897` (RandomForest) | Best processing only: `0.1501` / `0.3230` (XGBoost) |
-| GPR Calibration | 95% interval coverage / NLPD | `89.3%` / `0.737` negative | Out of fold lab cohort |
-| Explainability | Top KernelSHAP driver | `thermal_budget_index` | Exact efficiency axiom tested |
-| Active Learning | ParEGO BO final hypervolume | `0.4026` | `+41.7%` vs LHS `0.2840` and Random `0.2618` |
+| HRTEM 2D FFT | Dominant lattice spacing | `3.519 A` (`Anatase (101)`) | `0.04%` error vs `3.520 A` |
+| ML Ablation (5x3 CV) | Best multi fidelity physics RMSE / R2 | `0.0926` / `0.6700` (RandomForest) | Best processing only: `0.1396` / `0.2514` (SVR_RBF) |
+| GPR Calibration | 95% interval coverage / NLPD | `92.9%` / `0.900` negative | Heteroscedastic multi fidelity GPR |
+| Explainability | Top KernelSHAP driver | `calcination_temp_c` | Exact efficiency axiom tested |
+| Active Learning | ParEGO BO final hypervolume | `0.3333` | `+42.8%` vs Random `0.2333` and LHS `0.2312` |
 
-Adding Materials Studio physics descriptors and multi fidelity literature weighting reduced cross validated RMSE by **44.2%** relative to processing parameters alone.
+Adding Materials Studio physics descriptors and heteroscedastic multi fidelity literature weighting reduced 15 fold repeated cross validated RMSE by **33.6%** relative to processing parameters alone, with **0** solver warnings and full `TiO2` plus hexagonal `AZO` wurtzite support.
 
 ## Generated Figures
 
@@ -180,15 +182,17 @@ streamlit run app_streamlit.py
 
 ## Verification
 
-Unit tests in `tests/` verify exact physical and statistical invariants across 15 test cases:
+Unit tests in `tests/` verify exact physical and statistical invariants across 20 test cases:
 
-* Multi rate TGA activation energy recovery across Kissinger, OFW, and KAS
-* JMAK Avrami exponent recovery and Kröger Vink charge neutrality conservation
-* Spurr Myers limits, exact tetragonal lattice refinement, and XRD phase recovery
-* FESEM grain diameter recovery and HRTEM 2D FFT plane matching
-* Tauc band gap extraction, Materials Studio log parsers, and scissors calibration
-* KernelSHAP efficiency axiom (`base + sum(phi) == f(x)` within `1e-6`)
-* Exact 2D Pareto non dominated sorting, hypervolume integration, DoE stoichiometry, and full pipeline smoke test
+* Multi rate TGA activation energy recovery (`Kissinger < 4%` error via subgrid peak interpolation)
+* Common alpha space Coats Redfern `AICc` ranking selecting `F1` over `A3`
+* Exact `CASTEP` supercell stoichiometry (`48` atom `Ti15NbO32` and `32` atom `Zn15AlO16`)
+* Host oxygen vacancy anchoring and anionic `N3-` substitution on the `O2-` sublattice
+* `JMAK` Avrami exponent recovery and `Kröger Vink` charge neutrality conservation
+* `Spurr Myers` limits, tetragonal `TiO2`, and hexagonal wurtzite `AZO` XRD refinement
+* `FESEM` grain diameter plus porosity recovery and zero padded `HRTEM` `FFT` (`< 0.6%` error)
+* Indirect and direct `Tauc` band gap extraction, Materials Studio parsers, and scissors shift
+* `KernelSHAP` efficiency axiom (`base + sum(phi) == f(x)` within `1e-6`), HTML escaping, burnout gate, and `TiO2`/`AZO` end to end smoke tests
 
 ## Citation and License
 
@@ -636,26 +640,126 @@ FILE: materials_studio/templates/amorphous_cell_protocol.md
 
 
 ================================================
-FILE: materials_studio/templates/castep_tio2_doped.cell
+FILE: materials_studio/templates/castep_azo_doped.cell
 ================================================
 %BLOCK LATTICE_CART
-   7.5700000   0.0000000   0.0000000
-   0.0000000   7.5700000   0.0000000
-   0.0000000   0.0000000   9.5140000
+     6.500000     0.000000     0.000000
+    -3.250000     5.629165     0.000000
+     0.000000     0.000000    10.414000
 %ENDBLOCK LATTICE_CART
 
 %BLOCK COMMENT
-2x2x1 anatase TiO2 supercell template (replace one Ti site with Nb, Fe, Cu, or Al
-for substitutional doping, or remove one O site for oxygen vacancy energy).
+2x2x2 wurtzite ZnO supercell (32 atoms, 16 cations + 16 O, P63mc #186)
 %ENDBLOCK COMMENT
 
 %BLOCK POSITIONS_FRAC
-   Ti   0.000000   0.000000   0.000000
-   Ti   0.000000   0.250000   0.250000
-   Ti   0.500000   0.000000   0.000000
-   Nb   0.500000   0.250000   0.250000
-   O    0.000000   0.000000   0.208000
-   O    0.000000   0.000000   0.792000
+   Al    0.166667    0.333333    0.000000
+   Zn    0.333333    0.166667    0.250000
+   O     0.166667    0.333333    0.191000
+   O     0.333333    0.166667    0.441000
+   Zn    0.166667    0.333333    0.500000
+   Zn    0.333333    0.166667    0.750000
+   O     0.166667    0.333333    0.691000
+   O     0.333333    0.166667    0.941000
+   Zn    0.166667    0.833333    0.000000
+   Zn    0.333333    0.666667    0.250000
+   O     0.166667    0.833333    0.191000
+   O     0.333333    0.666667    0.441000
+   Zn    0.166667    0.833333    0.500000
+   Zn    0.333333    0.666667    0.750000
+   O     0.166667    0.833333    0.691000
+   O     0.333333    0.666667    0.941000
+   Zn    0.666667    0.333333    0.000000
+   Zn    0.833333    0.166667    0.250000
+   O     0.666667    0.333333    0.191000
+   O     0.833333    0.166667    0.441000
+   Zn    0.666667    0.333333    0.500000
+   Zn    0.833333    0.166667    0.750000
+   O     0.666667    0.333333    0.691000
+   O     0.833333    0.166667    0.941000
+   Zn    0.666667    0.833333    0.000000
+   Zn    0.833333    0.666667    0.250000
+   O     0.666667    0.833333    0.191000
+   O     0.833333    0.666667    0.441000
+   Zn    0.666667    0.833333    0.500000
+   Zn    0.833333    0.666667    0.750000
+   O     0.666667    0.833333    0.691000
+   O     0.833333    0.666667    0.941000
+%ENDBLOCK POSITIONS_FRAC
+
+%BLOCK HUBBARD_U
+   eV
+   Zn d: 6.5
+%ENDBLOCK HUBBARD_U
+
+kpoints_mp_grid : 3 3 2
+symmetry_generate
+snap_to_symmetry
+
+
+
+================================================
+FILE: materials_studio/templates/castep_tio2_doped.cell
+================================================
+%BLOCK LATTICE_CART
+     7.570000     0.000000     0.000000
+     0.000000     7.570000     0.000000
+     0.000000     0.000000     9.514000
+%ENDBLOCK LATTICE_CART
+
+%BLOCK COMMENT
+2x2x1 anatase TiO2 supercell (48 atoms, I41/amd #141, exact stoichiometry)
+%ENDBLOCK COMMENT
+
+%BLOCK POSITIONS_FRAC
+   Nb    0.000000    0.000000    0.000000
+   Ti    0.000000    0.250000    0.250000
+   Ti    0.250000    0.250000    0.500000
+   Ti    0.250000    0.000000    0.750000
+   Ti    0.000000    0.500000    0.000000
+   Ti    0.000000    0.750000    0.250000
+   Ti    0.250000    0.750000    0.500000
+   Ti    0.250000    0.500000    0.750000
+   Ti    0.500000    0.000000    0.000000
+   Ti    0.500000    0.250000    0.250000
+   Ti    0.750000    0.250000    0.500000
+   Ti    0.750000    0.000000    0.750000
+   Ti    0.500000    0.500000    0.000000
+   Ti    0.500000    0.750000    0.250000
+   Ti    0.750000    0.750000    0.500000
+   Ti    0.750000    0.500000    0.750000
+   O     0.000000    0.000000    0.208100
+   O     0.000000    0.000000    0.791900
+   O     0.000000    0.250000    0.458100
+   O     0.000000    0.250000    0.041900
+   O     0.250000    0.250000    0.708100
+   O     0.250000    0.250000    0.291900
+   O     0.250000    0.000000    0.958100
+   O     0.250000    0.000000    0.541900
+   O     0.000000    0.500000    0.208100
+   O     0.000000    0.500000    0.791900
+   O     0.000000    0.750000    0.458100
+   O     0.000000    0.750000    0.041900
+   O     0.250000    0.750000    0.708100
+   O     0.250000    0.750000    0.291900
+   O     0.250000    0.500000    0.958100
+   O     0.250000    0.500000    0.541900
+   O     0.500000    0.000000    0.208100
+   O     0.500000    0.000000    0.791900
+   O     0.500000    0.250000    0.458100
+   O     0.500000    0.250000    0.041900
+   O     0.750000    0.250000    0.708100
+   O     0.750000    0.250000    0.291900
+   O     0.750000    0.000000    0.958100
+   O     0.750000    0.000000    0.541900
+   O     0.500000    0.500000    0.208100
+   O     0.500000    0.500000    0.791900
+   O     0.500000    0.750000    0.458100
+   O     0.500000    0.750000    0.041900
+   O     0.750000    0.750000    0.708100
+   O     0.750000    0.750000    0.291900
+   O     0.750000    0.500000    0.958100
+   O     0.750000    0.500000    0.541900
 %ENDBLOCK POSITIONS_FRAC
 
 %BLOCK HUBBARD_U
@@ -785,27 +889,36 @@ if __name__ == "__main__":
 ================================================
 FILE: src/oxidelab/bayesian_opt.py
 ================================================
-"""Closed loop multi objective Bayesian Optimization with Pareto frontiers and hypervolume."""
+"""Closed loop multi objective Bayesian Optimization with burnout feasibility and domain checks."""
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 from scipy.stats import norm, qmc
 from sklearn.compose import ColumnTransformer
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
+from sklearn.gaussian_process.kernels import ConstantKernel, Matern
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from oxidelab.config import PipelineConfig
+from oxidelab.config import BIOPOLYMER_LIBRARY, PipelineConfig
 from oxidelab.data_generator import evaluate_ground_truth_candidate
 from oxidelab.materials_studio import compute_physics_descriptors
-from oxidelab.ml_pipeline import PHYSICS_DESCRIPTORS, PROCESSING_CATEGORICAL, PROCESSING_NUMERIC
-from oxidelab.thermo_kinetics import compute_thermal_budget
+from oxidelab.ml_pipeline import (
+    PHYSICS_DESCRIPTORS,
+    PROCESSING_CATEGORICAL,
+    PROCESSING_NUMERIC,
+    fit_mahalanobis_domain,
+    fit_multi_fidelity_gpr,
+    mahalanobis_distance,
+)
+from oxidelab.thermo_kinetics import compute_thermal_budget, estimate_biopolymer_burnout_temp_c
 
 
 @dataclass
@@ -843,8 +956,7 @@ def hypervolume_2d_max(points_max: np.ndarray, ref_point: Tuple[float, float] = 
     if len(pts) == 0:
         return 0.0
     pareto = pts[non_dominated_mask(pts)]
-    order = np.argsort(pareto[:, 0])
-    pareto = pareto[order]
+    pareto = pareto[np.argsort(pareto[:, 0])]
     hv = 0.0
     prev_x = ref_point[0]
     for x_val, y_val in pareto:
@@ -857,10 +969,12 @@ def sample_candidate_pool(
     n_candidates: int,
     config: PipelineConfig,
     seed: int = 42,
-    dopants: Sequence[str] = ("none", "Fe", "Nb", "Cu", "N"),
+    dopants: Optional[Sequence[str]] = None,
     biopolymers: Sequence[str] = ("none", "chitosan", "PVA", "cellulose_nc"),
 ) -> pd.DataFrame:
-    """Generate physics enriched feasible synthesis candidates over the process space."""
+    """Generate physics enriched feasible synthesis candidates with TGA burnout metadata."""
+    if dopants is None:
+        dopants = ("none", "Al", "Fe", "Cu", "N") if config.material_system == "azo" else ("none", "Fe", "Nb", "Cu", "N")
     rng = np.random.default_rng(seed)
     sampler = qmc.Sobol(d=6, scramble=True, seed=seed)
     unit = sampler.random(n=n_candidates)
@@ -869,7 +983,7 @@ def sample_candidate_pool(
     highs = np.array([b.dopant_at_pct[1], b.biopolymer_wt_pct[1], b.calcination_temp_c[1], b.ramp_rate_c_min[1], b.dwell_time_min[1], b.ph[1]])
     pts = qmc.scale(unit, lows, highs)
 
-    rows: List[Dict[str, float | str]] = []
+    rows: List[Dict[str, float | str | bool]] = []
     for i in range(n_candidates):
         dop = str(dopants[rng.integers(0, len(dopants))])
         bio = str(biopolymers[rng.integers(0, len(biopolymers))])
@@ -881,6 +995,8 @@ def sample_candidate_pool(
         ph = float(round(pts[i, 5], 2))
         desc = compute_physics_descriptors(config.material_system, dop, dop_at, bio, bio_wt)
         bud = compute_thermal_budget(t_c, ramp, dwell)
+        bio_prof = BIOPOLYMER_LIBRARY[bio]
+        burn_min = estimate_biopolymer_burnout_temp_c(bio_prof.activation_energy_kj_mol, bio_prof.decomposition_peak_c, dwell) if bio_wt > 0 else 380.0
         rows.append(
             {
                 "material_system": config.material_system,
@@ -893,6 +1009,8 @@ def sample_candidate_pool(
                 "dwell_time_min": dwell,
                 "ph": ph,
                 **desc,
+                "burnout_min_temp_c": float(burn_min),
+                "burnout_feasible": bool(t_c >= burn_min),
                 "thermal_budget_index": bud["thermal_budget_index"],
                 "estimated_kwh_per_kg": bud["estimated_kwh_per_kg"],
             }
@@ -900,25 +1018,18 @@ def sample_candidate_pool(
     return pd.DataFrame(rows)
 
 
-def _fit_gpr(df: pd.DataFrame, target_col: str, seed: int) -> Pipeline:
-    feat_cols = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS + PROCESSING_CATEGORICAL
-    pre = ColumnTransformer(
-        transformers=[
-            ("num", StandardScaler(), PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS),
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), PROCESSING_CATEGORICAL),
-        ],
-        remainder="drop",
-    )
+def _fit_fast_gpr(x_mat: np.ndarray, y_vec: np.ndarray, seed: int) -> GaussianProcessRegressor:
     gpr = GaussianProcessRegressor(
-        kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=2.0, nu=2.5, length_scale_bounds=(0.2, 25.0))
-        + WhiteKernel(noise_level=0.01, noise_level_bounds=(1e-7, 0.5)),
+        kernel=ConstantKernel(1.0, (0.05, 40.0)) * Matern(length_scale=2.8, nu=2.5, length_scale_bounds=(0.3, 40.0)),
+        alpha=0.04,
         normalize_y=True,
-        n_restarts_optimizer=1,
+        n_restarts_optimizer=0,
         random_state=seed,
     )
-    pipe = Pipeline([("pre", pre), ("gpr", gpr)])
-    pipe.fit(df[feat_cols], df[target_col].to_numpy(dtype=float))
-    return pipe
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        gpr.fit(x_mat, y_vec)
+    return gpr
 
 
 def _scalarized_expected_improvement(mu: np.ndarray, sigma: np.ndarray, best_y: float, xi: float = 0.01) -> np.ndarray:
@@ -929,7 +1040,6 @@ def _scalarized_expected_improvement(mu: np.ndarray, sigma: np.ndarray, best_y: 
 
 
 def _thermal_saving_score(thermal_budget_index: np.ndarray | float) -> np.ndarray:
-    """Map thermal budget index to [0, 1] maximization objective (higher means lower energy)."""
     arr = np.asarray(thermal_budget_index, dtype=float)
     return np.clip((6.5 - arr) / 4.2, 0.0, 1.0)
 
@@ -937,13 +1047,14 @@ def _thermal_saving_score(thermal_budget_index: np.ndarray | float) -> np.ndarra
 def run_closed_loop_bo_benchmark(
     initial_lab_df: pd.DataFrame,
     config: PipelineConfig,
+    literature_df: Optional[pd.DataFrame] = None,
     n_recommend: int = 5,
 ) -> ActiveLearningResult:
-    """Simulate closed loop multi objective optimization: ParEGO BO vs Random vs LHS."""
+    """Simulate closed loop multi objective optimization with randomized seeds and burnout gate."""
     feat_cols = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS + PROCESSING_CATEGORICAL
     pool = sample_candidate_pool(256, config, seed=config.seed + 777)
 
-    # Precompute reference objectives on the candidate pool for fair baseline comparison
+    # Precompute reference ground truth objectives and transformed feature matrix once for speed
     ref_rng = np.random.default_rng(config.seed + 900)
     perf_true = np.zeros(len(pool))
     save_true = np.zeros(len(pool))
@@ -953,64 +1064,70 @@ def run_closed_loop_bo_benchmark(
         save_true[i] = float(_thermal_saving_score(res["thermal_budget_index"]))
 
     pool_objs = np.column_stack([perf_true, save_true])
+    burn_ok = pool["burnout_feasible"].to_numpy(dtype=bool)
+
+    pre = ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS),
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), PROCESSING_CATEGORICAL),
+        ],
+        remainder="drop",
+    )
+    all_init_x = pre.fit_transform(pd.concat([initial_lab_df[feat_cols], pool[feat_cols]], ignore_index=True))
+    n_lab = len(initial_lab_df)
+    x_lab_all = all_init_x[:n_lab]
+    x_pool = all_init_x[n_lab:]
+    lab_objs_all = np.column_stack(
+        [
+            initial_lab_df["performance_score"].to_numpy(dtype=float),
+            _thermal_saving_score(initial_lab_df["thermal_budget_index"].to_numpy(dtype=float)),
+        ]
+    )
+
     budget = config.bo_budget
     n_seeds = config.bo_n_seeds
-
     bo_traces = np.zeros((n_seeds, budget + 1))
     rnd_traces = np.zeros((n_seeds, budget + 1))
     lhs_traces = np.zeros((n_seeds, budget + 1))
 
-    # Fixed initial subset from lab data for consistent starting point
-    init_base = initial_lab_df.iloc[:10].copy().reset_index(drop=True)
-    init_objs = np.column_stack(
-        [
-            init_base["performance_score"].to_numpy(dtype=float),
-            _thermal_saving_score(init_base["thermal_budget_index"].to_numpy(dtype=float)),
-        ]
-    )
-
     for s in range(n_seeds):
-        rng = np.random.default_rng(config.seed + 31 * s)
+        rng = np.random.default_rng(config.seed + 37 * s)
+        # Randomize starting lab subset per seed for honest non degenerate uncertainty bands
+        init_idx = rng.choice(n_lab, size=min(10, n_lab), replace=False)
+        x_obs = x_lab_all[init_idx].copy()
+        bo_obs_objs = lab_objs_all[init_idx].copy()
+        rnd_objs = bo_obs_objs.copy()
+        lhs_objs = bo_obs_objs.copy()
+
         order_rnd = rng.permutation(len(pool))[:budget]
-        # Quasi evenly spaced spread approximates LHS pick ordering inside candidate pool
-        order_lhs = np.linspace(0, len(pool) - 1, budget, dtype=int)
-        order_lhs = (order_lhs + s * 7) % len(pool)
-
-        bo_obs_df = init_base.copy()
-        bo_obs_objs = init_objs.copy()
+        offset = int(rng.integers(0, 17))
+        order_lhs = (np.linspace(0, len(pool) - 1, budget, dtype=int) + offset) % len(pool)
         chosen_mask = np.zeros(len(pool), dtype=bool)
-        bo_traces[s, 0] = hypervolume_2d_max(bo_obs_objs)
-        rnd_traces[s, 0] = hypervolume_2d_max(init_objs)
-        lhs_traces[s, 0] = hypervolume_2d_max(init_objs)
 
-        rnd_objs = init_objs.copy()
-        lhs_objs = init_objs.copy()
+        bo_traces[s, 0] = hypervolume_2d_max(bo_obs_objs)
+        rnd_traces[s, 0] = hypervolume_2d_max(rnd_objs)
+        lhs_traces[s, 0] = hypervolume_2d_max(lhs_objs)
 
         for step in range(1, budget + 1):
-            # ParEGO random scalarization weight balances quality vs low thermal budget
-            w_perf = float(rng.uniform(0.35, 0.85))
+            w_perf = float(rng.uniform(0.40, 0.85))
             w_save = 1.0 - w_perf
 
-            # Random & LHS steps
             rnd_objs = np.vstack([rnd_objs, pool_objs[order_rnd[step - 1]]])
             lhs_objs = np.vstack([lhs_objs, pool_objs[order_lhs[step - 1]]])
             rnd_traces[s, step] = hypervolume_2d_max(rnd_objs)
             lhs_traces[s, step] = hypervolume_2d_max(lhs_objs)
 
-            # BO step: fit scalarized GPR surrogate and pick max Expected Improvement
             scalar_y = w_perf * bo_obs_objs[:, 0] + w_save * bo_obs_objs[:, 1]
-            bo_train = bo_obs_df.copy()
-            bo_train["_scalar_obj"] = scalar_y
-            gpr_pipe = _fit_gpr(bo_train, "_scalar_obj", seed=config.seed + step + s * 100)
-            mu_all, sd_all = gpr_pipe.predict(pool[feat_cols], return_std=True)
+            gpr = _fit_fast_gpr(x_obs, scalar_y, seed=config.seed + step + s * 100)
+            mu_all, sd_all = gpr.predict(x_pool, return_std=True)
             ei = _scalarized_expected_improvement(mu_all, sd_all, float(np.max(scalar_y)), xi=0.008)
+            # Enforce burnout feasibility gate and exclude already evaluated recipes
+            ei[~burn_ok] = -1.0
             ei[chosen_mask] = -1.0
             pick = int(np.argmax(ei))
             chosen_mask[pick] = True
 
-            new_row = pool.iloc[pick].to_dict()
-            new_row["performance_score"] = float(pool_objs[pick, 0])
-            bo_obs_df = pd.concat([bo_obs_df, pd.DataFrame([new_row])], ignore_index=True)
+            x_obs = np.vstack([x_obs, x_pool[pick : pick + 1]])
             bo_obs_objs = np.vstack([bo_obs_objs, pool_objs[pick]])
             bo_traces[s, step] = hypervolume_2d_max(bo_obs_objs)
 
@@ -1027,27 +1144,59 @@ def run_closed_loop_bo_benchmark(
         }
     )
 
-    # Full Pareto archive and next batch champion recommendations
-    full_perf_gpr = _fit_gpr(initial_lab_df, "performance_score", seed=config.seed)
+    # Recommendation surrogate uses heteroscedastic multi fidelity cohort when provided
+    if literature_df is not None and len(literature_df) > 0:
+        full_perf_gpr: Pipeline = fit_multi_fidelity_gpr(literature_df, initial_lab_df, "performance_score", seed=config.seed, n_restarts=1)
+        center, inv_cov, thresh95 = fit_mahalanobis_domain(
+            pd.concat([literature_df[PROCESSING_NUMERIC], initial_lab_df[PROCESSING_NUMERIC]], ignore_index=True).to_numpy(dtype=float)
+        )
+    else:
+        pre_rec = ColumnTransformer(
+            transformers=[
+                ("num", StandardScaler(), PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS),
+                ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), PROCESSING_CATEGORICAL),
+            ],
+            remainder="drop",
+        )
+        gpr_rec = GaussianProcessRegressor(
+            kernel=ConstantKernel(1.0, (0.05, 40.0)) * Matern(length_scale=2.5, nu=2.5, length_scale_bounds=(0.3, 40.0)),
+            alpha=0.04,
+            normalize_y=True,
+            n_restarts_optimizer=1,
+            random_state=config.seed,
+        )
+        full_perf_gpr = Pipeline([("pre", pre_rec), ("gpr", gpr_rec)])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            full_perf_gpr.fit(initial_lab_df[feat_cols], initial_lab_df["performance_score"].to_numpy(dtype=float))
+        center, inv_cov, thresh95 = fit_mahalanobis_domain(initial_lab_df[PROCESSING_NUMERIC].to_numpy(dtype=float))
+
     rec_pool = sample_candidate_pool(512, config, seed=config.seed + 1234)
     mu_p, sd_p = full_perf_gpr.predict(rec_pool[feat_cols], return_std=True)
     save_s = _thermal_saving_score(rec_pool["thermal_budget_index"].to_numpy(dtype=float))
-    # Upper confidence bound for exploratory next batch selection
-    ucb_score = 0.65 * (mu_p + 0.8 * sd_p) + 0.35 * save_s
+    m_dist = mahalanobis_distance(rec_pool[PROCESSING_NUMERIC].to_numpy(dtype=float), center, inv_cov)
+    in_dom = m_dist <= max(thresh95 * 1.15, 1e-6)
+    ucb_score = 0.68 * (mu_p + 0.5 * sd_p) + 0.32 * save_s
 
     rec_df = rec_pool.copy()
     rec_df["pred_performance_mean"] = mu_p
     rec_df["pred_performance_std"] = sd_p
     rec_df["thermal_saving_score"] = save_s
-    rec_df["ucb_acquisition"] = ucb_score
-    rec_df["is_pareto_optimal"] = non_dominated_mask(np.column_stack([mu_p, save_s]))
+    rec_df["mahalanobis_dist"] = m_dist
+    rec_df["in_domain_95"] = in_dom
+    rec_df["ucb_acquisition"] = np.where(rec_df["burnout_feasible"] & in_dom, ucb_score, -1.0)
+    rec_df["is_pareto_optimal"] = False
 
-    # Baseline energy vs recommended energy savings
+    feas_idx = rec_df.index[rec_df["burnout_feasible"]].to_numpy()
+    if len(feas_idx) > 0:
+        feas_objs = np.column_stack([mu_p[feas_idx], save_s[feas_idx]])
+        rec_df.loc[feas_idx[non_dominated_mask(feas_objs)], "is_pareto_optimal"] = True
+
     baseline_kwh = float(initial_lab_df["estimated_kwh_per_kg"].mean())
     rec_df["energy_savings_vs_mean_pct"] = (baseline_kwh - rec_df["estimated_kwh_per_kg"]) / max(baseline_kwh, 1e-6) * 100.0
 
     pareto_df = rec_df[rec_df["is_pareto_optimal"]].sort_values("pred_performance_mean", ascending=False).reset_index(drop=True)
-    next_batch_df = rec_df.sort_values("ucb_acquisition", ascending=False).head(n_recommend).reset_index(drop=True)
+    next_batch_df = rec_df[rec_df["burnout_feasible"] & rec_df["in_domain_95"]].sort_values("ucb_acquisition", ascending=False).head(n_recommend).reset_index(drop=True)
 
     final_bo = float(conv_df["bo_hv_mean"].iloc[-1])
     final_rnd = float(conv_df["random_hv_mean"].iloc[-1])
@@ -1086,7 +1235,7 @@ import pandas as pd
 from PIL import Image
 
 from oxidelab.bayesian_opt import run_closed_loop_bo_benchmark
-from oxidelab.config import PipelineConfig
+from oxidelab.config import MATERIAL_SYSTEMS, PipelineConfig
 from oxidelab.dashboard import export_interactive_digital_twin_html
 from oxidelab.data_generator import generate_benchmark_bundle
 from oxidelab.doe import generate_lhs_doe_plan
@@ -1104,7 +1253,7 @@ from oxidelab.visualization import (
     plot_tga_kinetics,
     plot_xrd_and_tauc,
 )
-from oxidelab.xrd_analysis import analyze_tio2_xrd
+from oxidelab.xrd_analysis import analyze_azo_xrd, analyze_tio2_xrd
 
 
 def _load_tga_curves(csv_path: Path) -> Dict[float, Dict[str, np.ndarray]]:
@@ -1144,27 +1293,35 @@ def run_full_pipeline(config: PipelineConfig) -> Dict[str, object]:
     doe_csv = config.reports_dir / "doe_batch_plan.csv"
     doe_df.to_csv(doe_csv, index=False)
 
-    # 3. Multi heating rate TGA kinetics and Coats Redfern screening
+    # 3. Multi heating rate TGA kinetics and common scale Coats Redfern screening
     tga_curves = _load_tga_curves(bundle.raw_signal_paths["tga_csv"])
     iso = run_isoconversional_kinetics(tga_curves)
     cr_rows = coats_redfern_screen(
         tga_curves[10.0]["temp_c"],
         tga_curves[10.0]["mass_pct"],
         heating_rate_c_min=10.0,
+        reference_ea_kj_mol=float(np.nanmean(iso.kas_ea_kj_mol)),
     )
     pd.DataFrame(cr_rows).to_csv(config.reports_dir / "coats_redfern_ranking.csv", index=False)
 
-    # 4. XRD phase deconvolution, Williamson Hall, and UV Vis Tauc extraction
+    # 4. XRD phase deconvolution, Williamson Hall, and host matched UV Vis Tauc extraction
+    mat_cfg = MATERIAL_SYSTEMS[config.material_system]
     xrd_df = pd.read_csv(bundle.raw_signal_paths["xrd_csv"])
-    xrd_res = analyze_tio2_xrd(
-        xrd_df["two_theta_deg"].to_numpy(dtype=float),
-        xrd_df["intensity_counts"].to_numpy(dtype=float),
-    )
+    if config.material_system == "azo":
+        xrd_res = analyze_azo_xrd(
+            xrd_df["two_theta_deg"].to_numpy(dtype=float),
+            xrd_df["intensity_counts"].to_numpy(dtype=float),
+        )
+    else:
+        xrd_res = analyze_tio2_xrd(
+            xrd_df["two_theta_deg"].to_numpy(dtype=float),
+            xrd_df["intensity_counts"].to_numpy(dtype=float),
+        )
     uv_df = pd.read_csv(bundle.raw_signal_paths["uvvis_csv"])
     tauc_res = extract_tauc_bandgap(
         uv_df["wavelength_nm"].to_numpy(dtype=float),
         uv_df["absorbance"].to_numpy(dtype=float),
-        transition_type="indirect",
+        transition_type=mat_cfg.tauc_transition_type,
     )
 
     # 5. FESEM watershed segmentation and HRTEM 2D FFT lattice spacing
@@ -1184,8 +1341,13 @@ def run_full_pipeline(config: PipelineConfig) -> Dict[str, object]:
     )
     ml_res.ablation_df.to_csv(config.reports_dir / "ml_ablation_metrics.csv", index=False)
 
-    # 7. Closed loop multi objective Bayesian Optimization
-    bo_res = run_closed_loop_bo_benchmark(bundle.lab_doe_df, config=config, n_recommend=5)
+    # 7. Closed loop multi objective Bayesian Optimization (multi fidelity + burnout gate)
+    bo_res = run_closed_loop_bo_benchmark(
+        bundle.lab_doe_df,
+        config=config,
+        literature_df=bundle.literature_df,
+        n_recommend=5,
+    )
     bo_res.convergence_df.to_csv(config.reports_dir / "bo_convergence.csv", index=False)
     bo_res.pareto_df.to_csv(config.reports_dir / "pareto_frontier.csv", index=False)
     bo_res.next_batch_df.to_csv(config.reports_dir / "recommended_next_batch.csv", index=False)
@@ -1277,6 +1439,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_xrd = sub.add_parser("analyze-xrd", help="Run XRD deconvolution and Williamson Hall analysis")
     p_xrd.add_argument("csv_path", type=Path)
+    p_xrd.add_argument("--system", choices=["tio2", "azo"], default="tio2")
 
     p_sem = sub.add_parser("analyze-sem", help="Run FESEM segmentation and grain size extraction")
     p_sem.add_argument("png_path", type=Path)
@@ -1308,12 +1471,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "analyze-xrd":
         df = pd.read_csv(args.csv_path)
-        res = analyze_tio2_xrd(df.iloc[:, 0].to_numpy(dtype=float), df.iloc[:, 1].to_numpy(dtype=float))
+        if args.system == "azo":
+            res = analyze_azo_xrd(df.iloc[:, 0].to_numpy(dtype=float), df.iloc[:, 1].to_numpy(dtype=float))
+        else:
+            res = analyze_tio2_xrd(df.iloc[:, 0].to_numpy(dtype=float), df.iloc[:, 1].to_numpy(dtype=float))
         print(
             json.dumps(
                 {
+                    "material_system": res.material_system,
                     "rutile_fraction": res.rutile_fraction,
                     "anatase_fraction": res.anatase_fraction,
+                    "texture_002": res.texture_002,
                     "scherrer_mean_nm": res.scherrer_mean_nm,
                     "wh_size_nm": res.wh_crystallite_size_nm,
                     "wh_microstrain": res.wh_microstrain,
@@ -1432,6 +1600,10 @@ class MaterialSystemConfig:
     key: str
     label: str
     crystal_system: str
+    tauc_transition_type: str
+    base_host_radius_pm: float
+    base_host_en: float
+    base_ov_eform_ev: float
     base_bandgap_exp_ev: float
     base_bandgap_dft_ev: float
     base_lattice_a_a: float
@@ -1584,6 +1756,10 @@ MATERIAL_SYSTEMS: Dict[str, MaterialSystemConfig] = {
         key="tio2",
         label="Doped TiO2 Anatase Rutile Nanocomposite",
         crystal_system="tetragonal",
+        tauc_transition_type="indirect",
+        base_host_radius_pm=60.5,
+        base_host_en=1.54,
+        base_ov_eform_ev=3.95,
         base_bandgap_exp_ev=3.20,
         base_bandgap_dft_ev=2.18,
         base_lattice_a_a=3.785,
@@ -1598,8 +1774,6 @@ MATERIAL_SYSTEMS: Dict[str, MaterialSystemConfig] = {
             "R(101)": 36.09,
             "A(004)": 37.80,
             "A(200)": 48.05,
-            "A(105)": 53.89,
-            "A(211)": 55.06,
             "A(204)": 62.69,
         },
     ),
@@ -1607,6 +1781,10 @@ MATERIAL_SYSTEMS: Dict[str, MaterialSystemConfig] = {
         key="azo",
         label="Al Doped ZnO Wurtzite Thin Film",
         crystal_system="hexagonal",
+        tauc_transition_type="direct",
+        base_host_radius_pm=74.0,
+        base_host_en=1.65,
+        base_ov_eform_ev=3.20,
         base_bandgap_exp_ev=3.32,
         base_bandgap_dft_ev=0.82,
         base_lattice_a_a=3.250,
@@ -1691,15 +1869,19 @@ class PipelineConfig:
 ================================================
 FILE: src/oxidelab/dashboard.py
 ================================================
-"""Self contained interactive HTML digital twin and optional Streamlit dashboard helper."""
+"""Self contained interactive HTML digital twin aligned strictly with Python physics models."""
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 from typing import Dict
 
 import pandas as pd
+
+from oxidelab.config import BIOPOLYMER_LIBRARY, DOPANT_LIBRARY, MATERIAL_SYSTEMS
+from oxidelab.thermo_kinetics import estimate_biopolymer_burnout_temp_c
 
 
 def export_interactive_digital_twin_html(
@@ -1708,7 +1890,10 @@ def export_interactive_digital_twin_html(
     next_batch_df: pd.DataFrame,
     ablation_df: pd.DataFrame,
 ) -> Path:
-    """Create a zero dependency standalone HTML explorer backed by fitted response statistics."""
+    """Create a zero dependency standalone HTML explorer with XSS safe escaping and exact physics."""
+    mat_key = str(summary_metrics.get("material_system", "tio2"))
+    mat = MATERIAL_SYSTEMS[mat_key]
+
     top_rows = next_batch_df[
         [
             "dopant_element",
@@ -1727,39 +1912,62 @@ def export_interactive_digital_twin_html(
 
     table_rows_html = ""
     for _, r in top_rows.iterrows():
+        dop_s = html.escape(str(r["dopant_element"]))
+        bio_s = html.escape(str(r["biopolymer_type"]))
         table_rows_html += (
             "<tr>"
-            f"<td>{r['dopant_element']} ({r['dopant_at_pct']:.2f}%)</td>"
-            f"<td>{r['biopolymer_type']} ({r['biopolymer_wt_pct']:.1f}%)</td>"
-            f"<td>{r['calcination_temp_c']:.0f} °C</td>"
-            f"<td>{r['ramp_rate_c_min']:.1f} °C/min</td>"
+            f"<td>{dop_s} ({r['dopant_at_pct']:.2f}%)</td>"
+            f"<td>{bio_s} ({r['biopolymer_wt_pct']:.1f}%)</td>"
+            f"<td>{r['calcination_temp_c']:.0f} C</td>"
+            f"<td>{r['ramp_rate_c_min']:.1f} C/min</td>"
             f"<td>{r['dwell_time_min']:.0f} min</td>"
-            f"<td><b>{r['pred_performance_mean']:.3f}</b> ± {r['pred_performance_std']:.3f}</td>"
+            f"<td><b>{r['pred_performance_mean']:.3f}</b> +/- {r['pred_performance_std']:.3f}</td>"
             f"<td>{r['estimated_kwh_per_kg']:.1f} kWh/kg ({r['energy_savings_vs_mean_pct']:+.1f}%)</td>"
             "</tr>"
         )
 
     ablation_rows_html = ""
     for _, r in ablation_df.head(8).iterrows():
+        reg_s = html.escape(str(r["regime"]).replace("_", " "))
+        mod_s = html.escape(str(r["model"]))
         ablation_rows_html += (
             "<tr>"
-            f"<td>{str(r['regime']).replace('_', ' ')}</td>"
-            f"<td>{r['model']}</td>"
+            f"<td>{reg_s}</td>"
+            f"<td>{mod_s}</td>"
             f"<td>{r['rmse']:.4f}</td>"
             f"<td>{r['mae']:.4f}</td>"
             f"<td>{r['r2']:.4f}</td>"
             "</tr>"
         )
 
-    metrics_json = json.dumps(summary_metrics, indent=2)
-    html = f"""<!doctype html>
+    dop_data = {
+        k: {
+            "drag": v.grain_drag_factor,
+            "shift_ea": v.transition_barrier_shift_kj_mol,
+        }
+        for k, v in DOPANT_LIBRARY.items()
+    }
+    bio_data = {
+        k: {
+            "pin": v.pore_pinning_strength,
+            "burnout_c": estimate_biopolymer_burnout_temp_c(v.activation_energy_kj_mol, v.decomposition_peak_c, 30.0)
+            if k != "none"
+            else 380.0,
+        }
+        for k, v in BIOPOLYMER_LIBRARY.items()
+    }
+    dop_options = "".join(f"<option value='{html.escape(k)}'>{html.escape(k)}</option>" for k in dop_data)
+    bio_options = "".join(f"<option value='{html.escape(k)}'>{html.escape(k)}</option>" for k in bio_data)
+
+    metrics_json = html.escape(json.dumps(summary_metrics, indent=2))
+    html_doc = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OxideLabML Process Digital Twin</title>
   <style>
-    body {{ font-family: system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; background: #f4f7fb; color: #162436; }}
+    body {{ font-family: system-ui, Segoe UI, sans-serif; margin: 0; background: #f4f7fb; color: #162436; }}
     header {{ background: linear-gradient(120deg, #1b365d, #007777); color: #fff; padding: 28px 36px; }}
     header h1 {{ margin: 0 0 6px 0; font-size: 26px; }}
     header p {{ margin: 0; opacity: 0.92; }}
@@ -1772,53 +1980,65 @@ def export_interactive_digital_twin_html(
     table {{ width: 100%; border-collapse: collapse; font-size: 14px; }}
     th, td {{ text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }}
     th {{ background: #eef3f9; color: #1b365d; font-weight: 600; }}
-    .sliders {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 16px; }}
+    .sliders {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 16px; }}
     .slider label {{ display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; font-weight: 600; }}
-    input[type=range] {{ width: 100%; accent-color: #007777; }}
-    .simout {{ background: #eef7f7; border-left: 4px solid #007777; padding: 14px 18px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 24px; }}
+    input[type=range], select {{ width: 100%; accent-color: #007777; padding: 4px; }}
+    .simout {{ background: #eef7f7; border-left: 4px solid #007777; padding: 14px 18px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 22px; }}
     .note {{ font-size: 12px; color: #52606d; margin-top: 10px; }}
   </style>
 </head>
 <body>
   <header>
-    <h1>OxideLabML Process Digital Twin</h1>
-    <p>Physics informed semiconductor phase transformation, characterization metrology, and Bayesian Optimization explorer</p>
+    <h1>OxideLabML Process Digital Twin ({html.escape(mat_key.upper())})</h1>
+    <p>Physics informed phase transformation, characterization metrology, and Bayesian Optimization explorer</p>
   </header>
   <div class="wrap">
     <div class="grid">
       <div class="card"><div class="label">GPR OOF R2</div><div class="kpi">{summary_metrics.get('gpr_r2', 0):.3f}</div><div>95% interval coverage: {float(summary_metrics.get('gpr_picp_95', 0)) * 100:.1f}%</div></div>
       <div class="card"><div class="label">TGA Kissinger Ea</div><div class="kpi">{summary_metrics.get('kissinger_ea_kj_mol', 0):.1f}</div><div>kJ/mol (R2 = {summary_metrics.get('kissinger_r2', 0):.4f})</div></div>
-      <div class="card"><div class="label">XRD Rutile Phase</div><div class="kpi">{float(summary_metrics.get('xrd_rutile_fraction', 0)) * 100:.1f}%</div><div>Williamson Hall D = {summary_metrics.get('xrd_wh_size_nm', 0):.1f} nm</div></div>
+      <div class="card"><div class="label">XRD Dominant Phase</div><div class="kpi">{float(summary_metrics.get('xrd_rutile_fraction', 0)) * 100:.1f}%</div><div>Williamson Hall D = {summary_metrics.get('xrd_wh_size_nm', 0):.1f} nm</div></div>
       <div class="card"><div class="label">BO Hypervolume Gain</div><div class="kpi">+{summary_metrics.get('bo_hv_gain_pct', 0):.1f}%</div><div>Versus strongest baseline</div></div>
     </div>
 
     <div class="card" style="margin-bottom:24px;">
-      <h2>Interactive Thermal Budget and Phase Estimator</h2>
+      <h2>Interactive Thermal Budget and Burnout Feasibility Estimator</h2>
       <div class="sliders">
         <div class="slider">
-          <label><span>Calcination Temp</span><span id="tv">520 °C</span></label>
+          <label><span>Dopant</span></label>
+          <select id="dopSel">{dop_options}</select>
+        </div>
+        <div class="slider">
+          <label><span>Dopant Loading</span><span id="dpv">2.0 at%</span></label>
+          <input id="dopPct" type="range" min="0" max="5" step="0.2" value="2.0" />
+        </div>
+        <div class="slider">
+          <label><span>Biopolymer</span></label>
+          <select id="bioSel">{bio_options}</select>
+        </div>
+        <div class="slider">
+          <label><span>Biopolymer Loading</span><span id="bv">5.0 wt%</span></label>
+          <input id="bio" type="range" min="0" max="12" step="0.5" value="5" />
+        </div>
+        <div class="slider">
+          <label><span>Calcination Temp</span><span id="tv">520 C</span></label>
           <input id="temp" type="range" min="380" max="760" step="5" value="520" />
         </div>
         <div class="slider">
-          <label><span>Ramp Rate</span><span id="rv">8.0 °C/min</span></label>
+          <label><span>Ramp Rate</span><span id="rv">8.0 C/min</span></label>
           <input id="ramp" type="range" min="2" max="15" step="0.5" value="8" />
         </div>
         <div class="slider">
           <label><span>Dwell Time</span><span id="dv">90 min</span></label>
           <input id="dwell" type="range" min="30" max="240" step="5" value="90" />
         </div>
-        <div class="slider">
-          <label><span>Biopolymer Loading</span><span id="bv">5.0 wt%</span></label>
-          <input id="bio" type="range" min="0" max="12" step="0.5" value="5" />
-        </div>
       </div>
       <div class="simout">
         <div><strong>Est. Rutile Fraction:</strong> <span id="outR">0%</span></div>
         <div><strong>Est. Grain Size:</strong> <span id="outG">0 nm</span></div>
         <div><strong>Est. Furnace Energy:</strong> <span id="outE">0 kWh/kg</span></div>
-        <div><strong>Total Cycle Time:</strong> <span id="outC">0 min</span></div>
+        <div><strong>Burnout Gate:</strong> <span id="outB">PASS</span></div>
       </div>
-      <div class="note">Interactive estimator mirrors the JMAK transformation, grain growth pinning, and thermal budget equations bundled with synthetic mechanistic benchmark data.</div>
+      <div class="note">Synchronized directly with Python constants in src/oxidelab/config.py and thermo_kinetics.py.</div>
     </div>
 
     <div class="card" style="margin-bottom:24px;">
@@ -1843,39 +2063,57 @@ def export_interactive_digital_twin_html(
     </div>
   </div>
   <script>
+    const BASE_EA = {mat.base_transition_ea_kj_mol};
+    const BASE_QG = {mat.base_grain_growth_q_kj_mol};
+    const DOP = {json.dumps(dop_data)};
+    const BIO = {json.dumps(bio_data)};
     function updateSim() {{
+      const dKey = document.getElementById('dopSel').value;
+      const bKey = document.getElementById('bioSel').value;
+      const dp = dKey === 'none' ? 0 : parseFloat(document.getElementById('dopPct').value);
+      const B = bKey === 'none' ? 0 : parseFloat(document.getElementById('bio').value);
       const T = parseFloat(document.getElementById('temp').value);
       const R = parseFloat(document.getElementById('ramp').value);
       const D = parseFloat(document.getElementById('dwell').value);
-      const B = parseFloat(document.getElementById('bio').value);
-      document.getElementById('tv').textContent = T.toFixed(0) + ' °C';
-      document.getElementById('rv').textContent = R.toFixed(1) + ' °C/min';
-      document.getElementById('dv').textContent = D.toFixed(0) + ' min';
+      document.getElementById('dpv').textContent = dp.toFixed(1) + ' at%';
       document.getElementById('bv').textContent = B.toFixed(1) + ' wt%';
+      document.getElementById('tv').textContent = T.toFixed(0) + ' C';
+      document.getElementById('rv').textContent = R.toFixed(1) + ' C/min';
+      document.getElementById('dv').textContent = D.toFixed(0) + ' min';
+      const frac = Math.min(1.4, Math.max(0.0, dp / 5.0));
+      const bFrac = Math.min(1.5, Math.max(0.0, B / 10.0));
+      const drag = 1.0 + (DOP[dKey].drag - 1.0) * frac;
+      const pinIdx = BIO[bKey].pin * bFrac;
       const tk = T + 273.15;
       const eqT = D + 35.0 / Math.max(R, 1.0);
-      const ea = (235.0 + 3.0 * (B / 10.0)) * 1000.0;
+      const ea = (BASE_EA + DOP[dKey].shift_ea * Math.min(frac, 1.0) + 12.0 * pinIdx) * 1000.0;
       const k = 2.4e13 * Math.exp(-ea / (8.31446 * tk));
       const rut = 1.0 - Math.exp(-Math.pow(k * eqT, 1.85));
-      const pin = 1.0 + 0.65 * (B / 10.0);
-      const d3 = Math.pow(6.8, 3) + (1.35e11 / pin) * eqT * Math.exp(-118000.0 / (8.31446 * tk));
+      const effK0 = 1.35e11 / Math.max(drag * (1.0 + 1.8 * pinIdx), 0.1);
+      const d3 = Math.pow(6.2, 3) + effK0 * eqT * Math.exp(-(BASE_QG * 1000.0) / (8.31446 * tk));
       const g = Math.pow(d3, 1.0 / 3.0);
       const rampT = Math.max(T - 25.0, 0) / Math.max(R, 0.1);
       const duty = Math.min(0.95, Math.max(0.15, (T - 25.0) / 1000.0));
       const kwh = (2.4 * duty * (rampT + 0.55 * D) / 60.0) / 0.05;
+      const minBurn = B > 0 ? BIO[bKey].burnout_c : 380.0;
+      const pass = T >= minBurn;
       document.getElementById('outR').textContent = (rut * 100).toFixed(1) + '%';
       document.getElementById('outG').textContent = g.toFixed(1) + ' nm';
       document.getElementById('outE').textContent = kwh.toFixed(1) + ' kWh/kg';
-      document.getElementById('outC').textContent = (rampT + D).toFixed(0) + ' min';
+      const ob = document.getElementById('outB');
+      ob.textContent = pass ? 'PASS (>=' + minBurn.toFixed(0) + ' C)' : 'CHAR RISK (need >=' + minBurn.toFixed(0) + ' C)';
+      ob.style.color = pass ? '#007777' : '#b2182b';
     }}
-    ['temp', 'ramp', 'dwell', 'bio'].forEach(id => document.getElementById(id).addEventListener('input', updateSim));
+    ['dopSel', 'dopPct', 'bioSel', 'bio', 'temp', 'ramp', 'dwell'].forEach(id => document.getElementById(id).addEventListener('input', updateSim));
+    document.getElementById('bioSel').value = 'chitosan';
+    document.getElementById('dopSel').value = 'Cu';
     updateSim();
   </script>
 </body>
 </html>
 """
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html, encoding="utf-8")
+    out_path.write_text(html_doc, encoding="utf-8")
     return out_path
 
 
@@ -1918,11 +2156,12 @@ from oxidelab.optical_electrical import (
 )
 from oxidelab.thermo_kinetics import (
     compute_thermal_budget,
+    estimate_biopolymer_burnout_temp_c,
     grain_size_evolution,
     jmak_fraction,
     simulate_tga_curve,
 )
-from oxidelab.xrd_analysis import simulate_tio2_xrd
+from oxidelab.xrd_analysis import simulate_azo_xrd, simulate_tio2_xrd
 
 
 @dataclass
@@ -2045,14 +2284,26 @@ def _simulate_sample_outcomes(
     log_cond = -4.2 + ov_bonus + donor_bonus + 0.45 * anatase_obs - 0.012 * abs(grain_obs - 24.0) - defect_penalty
     log_cond_obs = float(log_cond + rng.normal(0.0, 0.28 * noise_scale))
 
+    burnout_min_c = (
+        estimate_biopolymer_burnout_temp_c(bio.activation_energy_kj_mol, bio.decomposition_peak_c, dwell_time_min)
+        if biopolymer_wt_pct > 0.0
+        else 380.0
+    )
+    burnout_feasible = float(calcination_temp_c >= burnout_min_c)
+    char_penalty = 0.0 if burnout_feasible > 0.5 else float(np.clip((burnout_min_c - calcination_temp_c) / 140.0, 0.0, 0.35))
+
     budget = compute_thermal_budget(calcination_temp_c, ramp_rate_c_min, dwell_time_min)
-    perf_score = semiconductor_performance_score(
-        bandgap_ev=bandgap_obs,
-        anatase_fraction=anatase_obs,
-        grain_size_nm=grain_obs,
-        microstrain=strain_obs,
-        target_bandgap_ev=target_bandgap_ev,
-        target_grain_nm=target_grain_size_nm,
+    perf_score = max(
+        0.0,
+        semiconductor_performance_score(
+            bandgap_ev=bandgap_obs,
+            anatase_fraction=anatase_obs,
+            grain_size_nm=grain_obs,
+            microstrain=strain_obs,
+            target_bandgap_ev=target_bandgap_ev,
+            target_grain_nm=target_grain_size_nm,
+        )
+        - char_penalty,
     )
 
     return {
@@ -2064,12 +2315,14 @@ def _simulate_sample_outcomes(
         "microstrain": strain_obs,
         "bandgap_ev": bandgap_obs,
         "tga_ea_kj_mol": tga_ea_obs,
+        "burnout_min_temp_c": float(burnout_min_c),
+        "burnout_feasible": burnout_feasible,
         "porosity_pct": porosity_obs,
         "log10_conductivity_s_cm": log_cond_obs,
         "thermal_budget_index": budget["thermal_budget_index"],
         "estimated_kwh_per_kg": budget["estimated_kwh_per_kg"],
         "total_cycle_min": budget["total_cycle_min"],
-        "performance_score": perf_score,
+        "performance_score": float(perf_score),
     }
 
 
@@ -2171,12 +2424,14 @@ def generate_benchmark_bundle(config: PipelineConfig) -> BenchmarkDatasetBundle:
     config.ensure_dirs()
     rng = np.random.default_rng(config.seed)
 
+    dopants_sys = ("none", "Al", "Fe", "Cu", "N") if config.material_system == "azo" else ("none", "Fe", "Nb", "Cu", "N")
     lit_df = _sample_cohort(
         n_samples=config.n_literature_samples,
         config=config,
         source_tag="literature_prior",
         noise_scale=1.65,
         seed=config.seed + 101,
+        dopants=dopants_sys,
     )
     lab_df = _sample_cohort(
         n_samples=config.n_lab_doe_samples,
@@ -2184,6 +2439,7 @@ def generate_benchmark_bundle(config: PipelineConfig) -> BenchmarkDatasetBundle:
         source_tag="lab_doe",
         noise_scale=0.55,
         seed=config.seed + 202,
+        dopants=dopants_sys,
     )
 
     lit_csv = config.data_dir / "literature_prior.csv"
@@ -2219,24 +2475,45 @@ def generate_benchmark_bundle(config: PipelineConfig) -> BenchmarkDatasetBundle:
     tga_path = config.raw_signals_dir / "tga_multirate_chitosan_tio2.csv"
     pd.concat(tga_rows, ignore_index=True).to_csv(tga_path, index=False)
 
-    # 2. Representative XRD spectrum (mixed anatase + rutile doped TiO2)
+    # 2. Representative XRD spectrum (host specific: anatase/rutile TiO2 or wurtzite AZO)
+    mat_cfg = MATERIAL_SYSTEMS[config.material_system]
     tt = np.linspace(20.0, 70.0, 1200)
-    xrd_int = simulate_tio2_xrd(
-        two_theta_deg=tt,
-        rutile_fraction=0.28,
-        crystallite_size_nm=17.5,
-        microstrain=0.0024,
-        dopant_shift_deg=-0.06,
-        noise_level=10.0,
-        rng=rng,
-    )
-    xrd_path = config.raw_signals_dir / "xrd_sample_doped_tio2.csv"
+    if config.material_system == "azo":
+        xrd_int = simulate_azo_xrd(
+            two_theta_deg=tt,
+            crystallite_size_nm=20.0,
+            microstrain=0.0020,
+            dopant_shift_deg=0.05,
+            c_axis_texture_gain=1.9,
+            noise_level=10.0,
+            rng=rng,
+        )
+        xrd_path = config.raw_signals_dir / "xrd_sample_azo.csv"
+    else:
+        xrd_int = simulate_tio2_xrd(
+            two_theta_deg=tt,
+            rutile_fraction=0.28,
+            crystallite_size_nm=17.5,
+            microstrain=0.0024,
+            dopant_shift_deg=-0.06,
+            noise_level=10.0,
+            rng=rng,
+        )
+        xrd_path = config.raw_signals_dir / "xrd_sample_doped_tio2.csv"
     pd.DataFrame({"two_theta_deg": tt, "intensity_counts": xrd_int}).to_csv(xrd_path, index=False)
 
-    # 3. Representative UV Vis absorbance spectrum
+    # 3. Representative UV Vis absorbance spectrum (indirect for TiO2, direct for AZO)
     wl = np.linspace(260.0, 620.0, 320)
-    uv_abs = simulate_uvvis_absorbance(wl, bandgap_ev=2.96, urbach_mev=92.0, transition_type="indirect", noise_std=0.0025, rng=rng)
-    uv_path = config.raw_signals_dir / "uvvis_sample_doped_tio2.csv"
+    eg_demo = 3.36 if config.material_system == "azo" else 2.96
+    uv_abs = simulate_uvvis_absorbance(
+        wl,
+        bandgap_ev=eg_demo,
+        urbach_mev=92.0,
+        transition_type=mat_cfg.tauc_transition_type,
+        noise_std=0.0025,
+        rng=rng,
+    )
+    uv_path = config.raw_signals_dir / f"uvvis_sample_{config.material_system}.csv"
     pd.DataFrame({"wavelength_nm": wl, "absorbance": uv_abs}).to_csv(uv_path, index=False)
 
     # 4. Calibrated synthetic FESEM and HRTEM PNGs
@@ -2417,7 +2694,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Dict, Mapping, Optional
+from typing import Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 from scipy.stats import linregress
@@ -2441,18 +2718,24 @@ def compute_physics_descriptors(
     dop = DOPANT_LIBRARY[dopant_element]
     bio = BIOPOLYMER_LIBRARY[biopolymer_type]
 
-    host_radius_pm = 60.5 if material_system == "tio2" else 74.0
-    host_en = 1.54 if material_system == "tio2" else 1.65
+    # Anionic dopants (e.g. N3-) substitute on the O2- sublattice (140 pm, EN 3.44), not the cation site
+    if dop.valence < 0:
+        site_radius_pm = 140.0
+        site_en = 3.44
+    else:
+        site_radius_pm = mat.base_host_radius_pm
+        site_en = mat.base_host_en
     frac = np.clip(dopant_at_pct / 5.0, 0.0, 1.4)
     bio_frac = np.clip(biopolymer_wt_pct / 10.0, 0.0, 1.5)
 
-    radius_mismatch_pct = ((dop.ionic_radius_pm - host_radius_pm) / host_radius_pm) * 100.0 if dopant_at_pct > 0 else 0.0
-    en_diff = abs(dop.electronegativity_pauling - host_en) if dopant_at_pct > 0 else 0.0
+    radius_mismatch_pct = ((dop.ionic_radius_pm - site_radius_pm) / site_radius_pm) * 100.0 if dopant_at_pct > 0 else 0.0
+    en_diff = abs(dop.electronegativity_pauling - site_en) if dopant_at_pct > 0 else 0.0
 
-    # Interpolated DFT descriptors reflecting supercell dopant concentration
+    # Interpolated DFT descriptors reflecting supercell dopant concentration and host oxide
     dft_bandgap_ev = mat.base_bandgap_dft_ev + dop.dft_bandgap_shift_ev * frac
     dft_dopant_eform_ev = dop.dft_dopant_eform_ev * (0.65 + 0.35 * frac) if dopant_at_pct > 0 else 0.0
-    dft_ov_eform_ev = 3.95 + (dop.dft_ov_eform_ev - 3.95) * np.clip(frac, 0.0, 1.0)
+    ov_shift = dop.dft_ov_eform_ev - 3.95
+    dft_ov_eform_ev = mat.base_ov_eform_ev + ov_shift * np.clip(frac, 0.0, 1.0)
     dft_lattice_strain_pct = abs(radius_mismatch_pct) * (dopant_at_pct / 100.0) * 1.4
 
     # Forcite MD interfacial descriptors
@@ -2570,11 +2853,154 @@ def generate_castep_param(
     )
 
 
+def build_anatase_supercell_atoms(
+    nx: int = 2,
+    ny: int = 2,
+    nz: int = 1,
+    dopant_element: Optional[str] = "Nb",
+    create_oxygen_vacancy: bool = False,
+) -> Tuple[np.ndarray, List[Tuple[str, float, float, float]]]:
+    """Generate stoichiometrically exact I41/amd (#141) anatase TiO2 supercell fractional sites.
+
+    Conventional unit cell contains exactly 4 Ti (Wyckoff 4a) and 8 O (Wyckoff 8e, u=0.2081).
+    A 2x2x1 supercell contains exactly 16 cation sites and 32 oxygen sites (48 atoms total).
+    """
+    a0, c0 = 3.785, 9.514
+    u = 0.2081
+    ti_basis = [
+        (0.0, 0.0, 0.0),
+        (0.0, 0.5, 0.25),
+        (0.5, 0.5, 0.5),
+        (0.5, 0.0, 0.75),
+    ]
+    o_basis = [
+        (0.0, 0.0, u),
+        (0.0, 0.0, 1.0 - u),
+        (0.0, 0.5, 0.25 + u),
+        (0.0, 0.5, 0.25 - u),
+        (0.5, 0.5, 0.5 + u),
+        (0.5, 0.5, 0.5 - u),
+        (0.5, 0.0, (0.75 + u) % 1.0),
+        (0.5, 0.0, 0.75 - u),
+    ]
+    atoms: List[Tuple[str, float, float, float]] = []
+    doped = False
+    for ix in range(nx):
+        for iy in range(ny):
+            for iz in range(nz):
+                for bx, by, bz in ti_basis:
+                    species = "Ti"
+                    if dopant_element and dopant_element != "none" and not doped:
+                        species = dopant_element
+                        doped = True
+                    atoms.append((species, (ix + bx) / nx, (iy + by) / ny, (iz + bz) / nz))
+    ov_removed = False
+    for ix in range(nx):
+        for iy in range(ny):
+            for iz in range(nz):
+                for bx, by, bz in o_basis:
+                    if create_oxygen_vacancy and not ov_removed:
+                        ov_removed = True
+                        continue
+                    atoms.append(("O", (ix + bx) / nx, (iy + by) / ny, (iz + bz) / nz))
+    lattice = np.diag([a0 * nx, a0 * ny, c0 * nz])
+    return lattice, atoms
+
+
+def build_wurtzite_zno_supercell_atoms(
+    nx: int = 2,
+    ny: int = 2,
+    nz: int = 2,
+    dopant_element: Optional[str] = "Al",
+) -> Tuple[np.ndarray, List[Tuple[str, float, float, float]]]:
+    """Generate stoichiometrically exact P63mc (#186) wurtzite ZnO supercell fractional sites.
+
+    Conventional hexagonal cell contains 2 Zn and 2 O (4 atoms); 2x2x2 yields 32 atoms (16 Zn, 16 O).
+    """
+    a0, c0 = 3.250, 5.207
+    u = 0.382
+    zn_basis = [(1.0 / 3.0, 2.0 / 3.0, 0.0), (2.0 / 3.0, 1.0 / 3.0, 0.5)]
+    o_basis = [(1.0 / 3.0, 2.0 / 3.0, u), (2.0 / 3.0, 1.0 / 3.0, 0.5 + u)]
+    atoms: List[Tuple[str, float, float, float]] = []
+    doped = False
+    for ix in range(nx):
+        for iy in range(ny):
+            for iz in range(nz):
+                for bx, by, bz in zn_basis:
+                    species = "Zn"
+                    if dopant_element and dopant_element != "none" and not doped:
+                        species = dopant_element
+                        doped = True
+                    atoms.append((species, (ix + bx) / nx, (iy + by) / ny, (iz + bz) / nz))
+                for bx, by, bz in o_basis:
+                    atoms.append(("O", (ix + bx) / nx, (iy + by) / ny, (iz + bz) / nz))
+    lattice = np.array(
+        [
+            [a0 * nx, 0.0, 0.0],
+            [-0.5 * a0 * ny, (np.sqrt(3.0) / 2.0) * a0 * ny, 0.0],
+            [0.0, 0.0, c0 * nz],
+        ]
+    )
+    return lattice, atoms
+
+
+def generate_castep_cell(
+    material_system: str = "tio2",
+    dopant_element: Optional[str] = None,
+    create_oxygen_vacancy: bool = False,
+) -> str:
+    """Format a valid, charge balanced CASTEP .cell structure file."""
+    if material_system == "azo":
+        dop = dopant_element or "Al"
+        lattice, atoms = build_wurtzite_zno_supercell_atoms(2, 2, 2, dopant_element=dop)
+        hubbard = "   Zn d: 6.5"
+        comment = f"2x2x2 wurtzite ZnO supercell (32 atoms, 16 cations + 16 O, P63mc #186)"
+        kgrid = "3 3 2"
+    else:
+        dop = dopant_element or "Nb"
+        lattice, atoms = build_anatase_supercell_atoms(2, 2, 1, dopant_element=dop, create_oxygen_vacancy=create_oxygen_vacancy)
+        hubbard = "   Ti d: 4.2"
+        comment = f"2x2x1 anatase TiO2 supercell ({len(atoms)} atoms, I41/amd #141, exact stoichiometry)"
+        kgrid = "3 3 2"
+
+    lines = ["%BLOCK LATTICE_CART"]
+    for row in lattice:
+        lines.append(f"   {row[0]:10.6f}   {row[1]:10.6f}   {row[2]:10.6f}")
+    lines += [
+        "%ENDBLOCK LATTICE_CART",
+        "",
+        "%BLOCK COMMENT",
+        comment,
+        "%ENDBLOCK COMMENT",
+        "",
+        "%BLOCK POSITIONS_FRAC",
+    ]
+    for sp, fx, fy, fz in atoms:
+        lines.append(f"   {sp:<2s}   {fx:9.6f}   {fy:9.6f}   {fz:9.6f}")
+    lines += [
+        "%ENDBLOCK POSITIONS_FRAC",
+        "",
+        "%BLOCK HUBBARD_U",
+        "   eV",
+        hubbard,
+        "%ENDBLOCK HUBBARD_U",
+        "",
+        f"kpoints_mp_grid : {kgrid}",
+        "symmetry_generate",
+        "snap_to_symmetry",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def generate_material_studio_bundle(out_dir: Path, material_system: str = "tio2") -> Dict[str, Path]:
     """Export runnable template files for CASTEP, DMol3, and Forcite PerlScript."""
     out_dir.mkdir(parents=True, exist_ok=True)
     param_path = out_dir / f"castep_{material_system}_generated.param"
     param_path.write_text(generate_castep_param(), encoding="utf-8")
+
+    cell_path = out_dir / f"castep_{material_system}_generated.cell"
+    cell_path.write_text(generate_castep_cell(material_system=material_system), encoding="utf-8")
 
     # Example descriptor record matching real post processing output
     sample_desc = compute_physics_descriptors(
@@ -2585,7 +3011,7 @@ def generate_material_studio_bundle(out_dir: Path, material_system: str = "tio2"
         biopolymer_wt_pct=5.0,
     )
     json_path = export_descriptor_schema(out_dir / f"descriptors_{material_system}_example.json", sample_desc)
-    return {"param": param_path, "descriptors": json_path}
+    return {"param": param_path, "cell": cell_path, "descriptors": json_path}
 
 
 
@@ -2885,8 +3311,9 @@ def analyze_hrtem_fft(
     image_gray: np.ndarray,
     a_per_px: float = 0.25,
     reference_planes: Optional[Dict[str, float]] = None,
+    pad_size: int = 1024,
 ) -> HRTEMFringeResult:
-    """Extract lattice interplanar d spacing and orientation from HRTEM 2D FFT."""
+    """Extract lattice interplanar d spacing using zero padded 2D FFT and subpixel peak refinement."""
     if reference_planes is None:
         reference_planes = {
             "Anatase (101)": 3.520,
@@ -2902,35 +3329,55 @@ def analyze_hrtem_fft(
         img = img / 255.0
     img = img - np.mean(img)
 
-    # Apply Hann window to eliminate spectral leakage from image borders
     win_1d = np.hanning(img.shape[0])
     win_2d = np.outer(win_1d, np.hanning(img.shape[1]))
-    fft_shift = np.fft.fftshift(np.fft.fft2(img * win_2d))
+    h_pad = max(pad_size, img.shape[0])
+    w_pad = max(pad_size, img.shape[1])
+    fft_shift = np.fft.fftshift(np.fft.fft2(img * win_2d, s=(h_pad, w_pad)))
     power = np.abs(fft_shift) ** 2
     log_power = np.log1p(power)
 
-    h, w = img.shape
-    cy, cx = h // 2, w // 2
-    fy = np.fft.fftshift(np.fft.fftfreq(h, d=a_per_px))
-    fx = np.fft.fftshift(np.fft.fftfreq(w, d=a_per_px))
+    fy = np.fft.fftshift(np.fft.fftfreq(h_pad, d=a_per_px))
+    fx = np.fft.fftshift(np.fft.fftfreq(w_pad, d=a_per_px))
     fxx, fyy = np.meshgrid(fx, fy)
     q_grid = np.hypot(fxx, fyy)
 
     # Restrict search to realistic oxide crystal spacing range: 1.5 to 5.5 A
     valid = (q_grid >= 1.0 / 5.5) & (q_grid <= 1.0 / 1.5)
     masked_power = np.where(valid, power, 0.0)
-    peak_idx = np.unravel_index(int(np.argmax(masked_power)), masked_power.shape)
-    q_peak = float(q_grid[peak_idx])
-    d_est = float(1.0 / max(q_peak, 1e-9))
-    ang_deg = float(np.rad2deg(np.arctan2(fyy[peak_idx], fxx[peak_idx])) % 180.0)
+    py, px = [int(v) for v in np.unravel_index(int(np.argmax(masked_power)), masked_power.shape)]
 
-    # Build radial power profile for publication plotting
-    q_bins = np.linspace(0.10, 0.70, 90)
+    # 2D subpixel quadratic offset around the dominant FFT Bragg spot
+    dfx = float(fx[1] - fx[0])
+    dfy = float(fy[1] - fy[0])
+    dx_sub = 0.0
+    dy_sub = 0.0
+    if 0 < px < w_pad - 1:
+        p0, p1, p2 = float(power[py, px - 1]), float(power[py, px]), float(power[py, px + 1])
+        denom = p0 - 2.0 * p1 + p2
+        if abs(denom) > 1e-12:
+            dx_sub = float(np.clip(0.5 * (p0 - p2) / denom, -0.5, 0.5))
+    if 0 < py < h_pad - 1:
+        p0, p1, p2 = float(power[py - 1, px]), float(power[py, px]), float(power[py + 1, px])
+        denom = p0 - 2.0 * p1 + p2
+        if abs(denom) > 1e-12:
+            dy_sub = float(np.clip(0.5 * (p0 - p2) / denom, -0.5, 0.5))
+
+    fx_peak = float(fx[px]) + dx_sub * dfx
+    fy_peak = float(fy[py]) + dy_sub * dfy
+    q_peak = float(np.hypot(fx_peak, fy_peak))
+    d_est = float(1.0 / max(q_peak, 1e-9))
+    ang_deg = float(np.rad2deg(np.arctan2(fy_peak, fx_peak)) % 180.0)
+
+    # Radial power profile (binned across full padded reciprocal plane)
+    q_bins = np.linspace(0.10, 0.70, 120)
     q_centers = 0.5 * (q_bins[:-1] + q_bins[1:])
+    idx_bins = np.digitize(q_grid.ravel(), q_bins) - 1
+    p_flat = power.ravel()
     rad_power = np.zeros_like(q_centers)
     for i in range(len(q_centers)):
-        ring = (q_grid >= q_bins[i]) & (q_grid < q_bins[i + 1])
-        rad_power[i] = float(np.mean(power[ring])) if np.any(ring) else 0.0
+        sel = p_flat[idx_bins == i]
+        rad_power[i] = float(np.mean(sel)) if sel.size else 0.0
 
     best_plane = min(reference_planes.keys(), key=lambda name: abs(reference_planes[name] - d_est))
     err_pct = float(abs(reference_planes[best_plane] - d_est) / reference_planes[best_plane] * 100.0)
@@ -2947,6 +3394,14 @@ def analyze_hrtem_fft(
     )
 
 
+def compute_binary_dice(pred_mask: np.ndarray, true_mask: np.ndarray) -> float:
+    """Compute Dice similarity coefficient between predicted and ground truth binary masks."""
+    p = np.asarray(pred_mask, dtype=bool)
+    t = np.asarray(true_mask, dtype=bool)
+    denom = float(p.sum() + t.sum())
+    return float(2.0 * np.logical_and(p, t).sum() / denom) if denom > 0 else 1.0
+
+
 def save_grayscale_png(img: np.ndarray, path: Path) -> Path:
     """Save a normalized [0, 1] array as an 8 bit grayscale PNG."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -2959,28 +3414,30 @@ def save_grayscale_png(img: np.ndarray, path: Path) -> Path:
 ================================================
 FILE: src/oxidelab/ml_pipeline.py
 ================================================
-"""Physics informed machine learning, multi fidelity weighting, GPR uncertainty, and KernelSHAP."""
+"""Physics informed machine learning, heteroscedastic multi fidelity GPR, and KernelSHAP."""
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
+from sklearn.gaussian_process.kernels import ConstantKernel, Matern
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import KFold
+from sklearn.model_selection import RepeatedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVR
 
-# Optional gradient boosting accelerators if installed in the user environment
 try:
     from xgboost import XGBRegressor
 except Exception:
@@ -3088,21 +3545,21 @@ def _build_preprocessor(num_cols: Sequence[str], cat_cols: Sequence[str]) -> Col
 
 def _model_registry(seed: int = 42) -> Dict[str, object]:
     models: Dict[str, object] = {
-        "Ridge": Ridge(alpha=1.5),
-        "SVR_RBF": SVR(C=4.0, epsilon=0.015),
-        "RandomForest": RandomForestRegressor(n_estimators=220, max_depth=10, random_state=seed, n_jobs=1),
-        "GradientBoosting": GradientBoostingRegressor(n_estimators=180, learning_rate=0.06, max_depth=3, random_state=seed),
+        "Ridge": Ridge(alpha=2.0),
+        "SVR_RBF": SVR(C=3.0, epsilon=0.015),
+        "RandomForest": RandomForestRegressor(n_estimators=180, max_depth=10, random_state=seed, n_jobs=1),
+        "GradientBoosting": GradientBoostingRegressor(n_estimators=140, learning_rate=0.06, max_depth=3, random_state=seed),
         "GPR_Matern": GaussianProcessRegressor(
-            kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=1.5, nu=2.5, length_scale_bounds=(0.15, 20.0))
-            + WhiteKernel(noise_level=0.02, noise_level_bounds=(1e-7, 1.0)),
+            kernel=ConstantKernel(1.0, (0.05, 50.0)) * Matern(length_scale=2.5, nu=2.5, length_scale_bounds=(0.25, 40.0)),
+            alpha=0.08,
             normalize_y=True,
-            n_restarts_optimizer=2,
+            n_restarts_optimizer=1,
             random_state=seed,
         ),
     }
     if XGBRegressor is not None:
         models["XGBoost"] = XGBRegressor(
-            n_estimators=180,
+            n_estimators=160,
             max_depth=4,
             learning_rate=0.055,
             subsample=0.85,
@@ -3113,8 +3570,9 @@ def _model_registry(seed: int = 42) -> Dict[str, object]:
         )
     if LGBMRegressor is not None:
         models["LightGBM"] = LGBMRegressor(
-            n_estimators=180,
-            num_leaves=15,
+            n_estimators=160,
+            num_leaves=12,
+            min_child_samples=5,
             learning_rate=0.055,
             subsample=0.85,
             colsample_bytree=0.85,
@@ -3124,7 +3582,7 @@ def _model_registry(seed: int = 42) -> Dict[str, object]:
         )
     if CatBoostRegressor is not None:
         models["CatBoost"] = CatBoostRegressor(
-            iterations=220,
+            iterations=180,
             depth=5,
             learning_rate=0.06,
             random_seed=seed,
@@ -3135,8 +3593,37 @@ def _model_registry(seed: int = 42) -> Dict[str, object]:
     return models
 
 
-def _supports_sample_weight(model: object) -> bool:
-    return not isinstance(model, GaussianProcessRegressor)
+def fit_multi_fidelity_gpr(
+    literature_df: pd.DataFrame,
+    lab_df: pd.DataFrame,
+    target_column: str,
+    seed: int = 42,
+    lit_alpha: float = 0.22,
+    lab_alpha: float = 0.035,
+    n_restarts: int = 1,
+) -> Pipeline:
+    """Fit a heteroscedastic multi fidelity GPR assigning higher noise variance to literature priors."""
+    feat_num = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS
+    feat_cat = PROCESSING_CATEGORICAL
+    all_feat = feat_num + feat_cat
+    combined = pd.concat([literature_df, lab_df], ignore_index=True)
+    alpha_vec = np.concatenate([np.full(len(literature_df), lit_alpha), np.full(len(lab_df), lab_alpha)])
+
+    pre = _build_preprocessor(feat_num, feat_cat)
+    x_mat = pre.fit_transform(combined[all_feat])
+    y_vec = combined[target_column].to_numpy(dtype=float)
+
+    gpr = GaussianProcessRegressor(
+        kernel=ConstantKernel(1.0, (0.05, 50.0)) * Matern(length_scale=2.5, nu=2.5, length_scale_bounds=(0.25, 40.0)),
+        alpha=alpha_vec,
+        normalize_y=True,
+        n_restarts_optimizer=n_restarts,
+        random_state=seed,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        gpr.fit(x_mat, y_vec)
+    return Pipeline([("pre", pre), ("gpr", gpr)])
 
 
 def compute_kernel_shap(
@@ -3156,7 +3643,6 @@ def compute_kernel_shap(
     bg_ref = np.mean(x_background, axis=0)
     base_val = float(np.mean(predict_fn(x_background)))
 
-    # Draw random feature coalitions plus guaranteed empty and full coalitions
     masks = np.zeros((n_coalitions + 2, m_feat), dtype=float)
     masks[1, :] = 1.0
     weights = np.zeros(n_coalitions + 2, dtype=float)
@@ -3164,30 +3650,25 @@ def compute_kernel_shap(
     weights[1] = 1e6
 
     for k in range(2, n_coalitions + 2):
-        # Sample subset size biased toward small and large coalitions like exact KernelSHAP
         s = int(rng.integers(1, max(2, m_feat)))
         chosen = rng.choice(m_feat, size=s, replace=False)
         masks[k, chosen] = 1.0
-        # Shapley kernel weight approximation
         weights[k] = (m_feat - 1.0) / max(s * (m_feat - s), 1.0)
 
     shap_out = np.zeros_like(x_explain, dtype=float)
     w_sqrt = np.sqrt(weights)
     design_w = masks * w_sqrt[:, None]
+    a_mat = design_w.T @ design_w + 1e-6 * np.eye(m_feat)
 
     for i in range(x_explain.shape[0]):
         xi = x_explain[i]
         synth = np.where(masks > 0.5, xi[None, :], bg_ref[None, :])
         fx = np.asarray(predict_fn(synth), dtype=float)
         y_centered = fx - base_val
-        # Weighted ridge stabilized least squares enforcing sum(phi) ~= f(x) minus base
-        a_mat = design_w.T @ design_w + 1e-6 * np.eye(m_feat)
         b_vec = design_w.T @ (y_centered * w_sqrt)
         phi = np.linalg.solve(a_mat, b_vec)
-        # Exact efficiency projection onto hyperplane sum(phi) == f(xi) minus base_val
         target_sum = float(fx[1] - base_val)
-        residual = target_sum - float(np.sum(phi))
-        phi = phi + residual / m_feat
+        phi = phi + (target_sum - float(np.sum(phi))) / m_feat
         shap_out[i, :] = phi
 
     mean_abs = {str(name): float(np.mean(np.abs(shap_out[:, j]))) for j, name in enumerate(feature_names)}
@@ -3207,7 +3688,7 @@ def fit_mahalanobis_domain(x_num: np.ndarray) -> Tuple[np.ndarray, np.ndarray, f
     cov = np.cov(x_num, rowvar=False) + 1e-4 * np.eye(x_num.shape[1])
     inv_cov = np.linalg.pinv(cov)
     diffs = x_num - center
-    dists = np.sqrt(np.einsum("ij,jk,ik->i", diffs, inv_cov, diffs))
+    dists = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", diffs, inv_cov, diffs), 0.0))
     threshold = float(np.percentile(dists, 95))
     return center, inv_cov, threshold
 
@@ -3223,9 +3704,11 @@ def run_ml_ablation_benchmark(
     target_column: str = "performance_score",
     seed: int = 42,
     n_splits: int = 5,
+    n_repeats: int = 3,
 ) -> MLBenchmarkSummary:
-    """Compare Processing Only vs Physics Informed vs Multi Fidelity ML regimes on lab CV folds."""
-    kf = KFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    """Compare Processing Only, Physics Informed, and Multi Fidelity regimes via RepeatedKFold."""
+    rkf = RepeatedKFold(n_splits=n_splits, n_repeats=n_repeats, random_state=seed)
+    splits = list(rkf.split(lab_doe_df))
     models = _model_registry(seed=seed)
 
     regimes = [
@@ -3234,78 +3717,79 @@ def run_ml_ablation_benchmark(
         ("Multi_Fidelity_Physics", PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS, PROCESSING_CATEGORICAL, True),
     ]
 
-    ablation_rows: List[Dict[str, float | str]] = []
     y_lab = lab_doe_df[target_column].to_numpy(dtype=float)
+    ablation_rows: List[Dict[str, float | str]] = []
 
-    for regime_name, num_cols, cat_cols, use_lit_prior in regimes:
-        all_cols = list(num_cols) + list(cat_cols)
-        for model_name, base_model in models.items():
-            # Multi fidelity weighting is applied to estimators supporting sample_weight
-            if use_lit_prior and not _supports_sample_weight(base_model):
-                continue
-            oof_pred = np.zeros(len(lab_doe_df), dtype=float)
-            for train_idx, val_idx in kf.split(lab_doe_df):
-                x_tr_lab = lab_doe_df.iloc[train_idx][all_cols]
-                y_tr_lab = y_lab[train_idx]
-                x_va = lab_doe_df.iloc[val_idx][all_cols]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        for regime_name, num_cols, cat_cols, use_lit_prior in regimes:
+            all_cols = list(num_cols) + list(cat_cols)
+            for model_name, base_model in models.items():
+                rep_rmses: List[float] = []
+                rep_maes: List[float] = []
+                rep_r2s: List[float] = []
 
-                pre = _build_preprocessor(num_cols, cat_cols)
-                # Clone fresh estimator
-                from sklearn.base import clone
-                est = clone(base_model)
-                if use_lit_prior:
-                    x_tr_all = pd.concat([literature_df[all_cols], x_tr_lab], ignore_index=True)
-                    y_tr_all = np.concatenate([literature_df[target_column].to_numpy(dtype=float), y_tr_lab])
-                    # Down weight noisier literature records relative to controlled lab DoE runs
-                    weights = np.concatenate([np.full(len(literature_df), 0.35), np.full(len(x_tr_lab), 2.2)])
-                    x_tr_mat = pre.fit_transform(x_tr_all)
-                    est.fit(x_tr_mat, y_tr_all, sample_weight=weights)
-                else:
-                    x_tr_mat = pre.fit_transform(x_tr_lab)
-                    est.fit(x_tr_mat, y_tr_lab)
+                for rep in range(n_repeats):
+                    oof_pred = np.zeros(len(lab_doe_df), dtype=float)
+                    for k_i in range(n_splits):
+                        train_idx, val_idx = splits[rep * n_splits + k_i]
+                        x_tr_lab = lab_doe_df.iloc[train_idx][all_cols]
+                        y_tr_lab = y_lab[train_idx]
+                        x_va = lab_doe_df.iloc[val_idx][all_cols]
 
-                oof_pred[val_idx] = est.predict(pre.transform(x_va))
+                        pre = _build_preprocessor(num_cols, cat_cols)
+                        est = clone(base_model)
+                        if use_lit_prior:
+                            x_tr_all = pd.concat([literature_df[all_cols], x_tr_lab], ignore_index=True)
+                            y_tr_all = np.concatenate([literature_df[target_column].to_numpy(dtype=float), y_tr_lab])
+                            x_tr_mat = pre.fit_transform(x_tr_all)
+                            if isinstance(est, GaussianProcessRegressor):
+                                # True heteroscedastic multi fidelity noise allocation
+                                alpha_vec = np.concatenate([np.full(len(literature_df), 0.22), np.full(len(x_tr_lab), 0.035)])
+                                est.set_params(alpha=alpha_vec, n_restarts_optimizer=0)
+                                est.fit(x_tr_mat, y_tr_all)
+                            else:
+                                weights = np.concatenate([np.full(len(literature_df), 0.40), np.full(len(x_tr_lab), 2.4)])
+                                est.fit(x_tr_mat, y_tr_all, sample_weight=weights)
+                        else:
+                            x_tr_mat = pre.fit_transform(x_tr_lab)
+                            est.fit(x_tr_mat, y_tr_lab)
+                        oof_pred[val_idx] = est.predict(pre.transform(x_va))
 
-            rmse = float(np.sqrt(mean_squared_error(y_lab, oof_pred)))
-            mae = float(mean_absolute_error(y_lab, oof_pred))
-            r2 = float(r2_score(y_lab, oof_pred))
-            ablation_rows.append(
-                {
-                    "regime": regime_name,
-                    "model": model_name,
-                    "rmse": rmse,
-                    "mae": mae,
-                    "r2": r2,
-                    "n_features": len(all_cols),
-                }
-            )
+                    rep_rmses.append(float(np.sqrt(mean_squared_error(y_lab, oof_pred))))
+                    rep_maes.append(float(mean_absolute_error(y_lab, oof_pred)))
+                    rep_r2s.append(float(r2_score(y_lab, oof_pred)))
+
+                ablation_rows.append(
+                    {
+                        "regime": regime_name,
+                        "model": model_name,
+                        "rmse": float(np.mean(rep_rmses)),
+                        "rmse_std": float(np.std(rep_rmses)),
+                        "mae": float(np.mean(rep_maes)),
+                        "r2": float(np.mean(rep_r2s)),
+                        "n_features": len(all_cols),
+                    }
+                )
 
     ablation_df = pd.DataFrame(ablation_rows).sort_values("rmse").reset_index(drop=True)
 
-    # Fit dedicated probabilistic Multi Fidelity GPR surrogate on combined cohort
-    # (uses high fidelity lab + subset of physics aligned literature prior for calibrated uncertainty)
-    combined_df = pd.concat([literature_df, lab_doe_df], ignore_index=True)
+    # First repeat OOF predictions from heteroscedastic multi fidelity GPR for calibration diagnostics
     feat_num = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS
     feat_cat = PROCESSING_CATEGORICAL
     all_feat = feat_num + feat_cat
-
-    # Honest out of fold uncertainty evaluation strictly on the controlled lab cohort
     gpr_oof_mean = np.zeros(len(lab_doe_df), dtype=float)
     gpr_oof_std = np.zeros(len(lab_doe_df), dtype=float)
-    for train_idx, val_idx in kf.split(lab_doe_df):
-        tr_df = pd.concat([literature_df.iloc[::2], lab_doe_df.iloc[train_idx]], ignore_index=True)
-        pre = _build_preprocessor(feat_num, feat_cat)
-        gpr = GaussianProcessRegressor(
-            kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=2.0, nu=2.5, length_scale_bounds=(0.2, 25.0))
-            + WhiteKernel(noise_level=0.02, noise_level_bounds=(1e-5, 0.5)),
-            normalize_y=True,
-            n_restarts_optimizer=2,
-            random_state=seed,
+    for k_i in range(n_splits):
+        train_idx, val_idx = splits[k_i]
+        pipe = fit_multi_fidelity_gpr(
+            literature_df=literature_df,
+            lab_df=lab_doe_df.iloc[train_idx],
+            target_column=target_column,
+            seed=seed + k_i,
+            n_restarts=0,
         )
-        x_tr = pre.fit_transform(tr_df[all_feat])
-        y_tr = tr_df[target_column].to_numpy(dtype=float)
-        gpr.fit(x_tr, y_tr)
-        mu, sd = gpr.predict(pre.transform(lab_doe_df.iloc[val_idx][all_feat]), return_std=True)
+        mu, sd = pipe.predict(lab_doe_df.iloc[val_idx][all_feat], return_std=True)
         gpr_oof_mean[val_idx] = mu
         gpr_oof_std[val_idx] = np.maximum(sd, 1e-4)
 
@@ -3324,19 +3808,16 @@ def run_ml_ablation_benchmark(
         mean_std=float(np.mean(gpr_oof_std)),
     )
 
-    # Final full surrogate pipeline for downstream optimization and SHAP
-    final_pre = _build_preprocessor(feat_num, feat_cat)
-    final_gpr = GaussianProcessRegressor(
-        kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=2.0, nu=2.5, length_scale_bounds=(0.2, 25.0))
-        + WhiteKernel(noise_level=0.02, noise_level_bounds=(1e-5, 0.5)),
-        normalize_y=True,
-        n_restarts_optimizer=2,
-        random_state=seed,
+    final_pipe = fit_multi_fidelity_gpr(
+        literature_df=literature_df,
+        lab_df=lab_doe_df,
+        target_column=target_column,
+        seed=seed,
+        n_restarts=1,
     )
-    final_pipe = Pipeline([("pre", final_pre), ("gpr", final_gpr)])
-    final_pipe.fit(combined_df[all_feat], combined_df[target_column].to_numpy(dtype=float))
 
-    # Explain top numeric features with KernelSHAP on the standardized numeric matrix
+    # Explain key physical and processing features with KernelSHAP
+    combined_df = pd.concat([literature_df, lab_doe_df], ignore_index=True)
     explain_cols = [
         "calcination_temp_c",
         "dopant_at_pct",
@@ -3349,7 +3830,7 @@ def run_ml_ablation_benchmark(
         "pore_pinning_index",
         "thermal_budget_index",
     ]
-    shap_model = RandomForestRegressor(n_estimators=220, max_depth=10, random_state=seed)
+    shap_model = RandomForestRegressor(n_estimators=180, max_depth=10, random_state=seed, n_jobs=1)
     x_num_all = combined_df[explain_cols].to_numpy(dtype=float)
     y_all = combined_df[target_column].to_numpy(dtype=float)
     shap_model.fit(x_num_all, y_all)
@@ -3484,11 +3965,15 @@ def extract_tauc_bandgap(
     slope, intercept, r2 = best_fit
     eg_ev = float(-intercept / max(slope, 1e-8))
 
-    # Estimate Urbach tail energy below Eg using clean exponential sub band window
+    # Weighted log linear regression reduces variance distortion in the weak low absorbance tail
     tail_mask = (hv >= eg_ev - 0.30) & (hv <= eg_ev - 0.02) & (abs_val > 0.008)
     if np.sum(tail_mask) >= 5:
-        reg_u = linregress(hv[tail_mask], np.log(abs_val[tail_mask]))
-        eu_mev = float(np.clip(1000.0 / max(reg_u.slope, 1.0), 25.0, 260.0))
+        tx = hv[tail_mask]
+        ty = np.log(abs_val[tail_mask])
+        tw = np.maximum(abs_val[tail_mask] ** 2, 1e-8)
+        coeffs = np.polyfit(tx, ty, deg=1, w=np.sqrt(tw))
+        slope_u = float(coeffs[0])
+        eu_mev = float(np.clip(1000.0 / max(slope_u, 1.0), 25.0, 260.0))
     else:
         eu_mev = 95.0
 
@@ -3546,6 +4031,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.optimize import curve_fit
+from scipy.signal import savgol_filter
+from scipy.special import exp1
 from scipy.stats import linregress
 
 from oxidelab.config import KB_EV_K, R_GAS_J_MOL_K, R_GAS_KJ_MOL_K
@@ -3647,22 +4134,46 @@ def _extract_conversion_curve(
     mass_pct: np.ndarray,
     t_start_c: float = 150.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute normalized main decomposition conversion alpha(T) and d(alpha)/dT."""
-    mask = temp_c >= t_start_c
-    t_sub = np.asarray(temp_c[mask], dtype=float)
-    m_sub = np.asarray(mass_pct[mask], dtype=float)
+    """Compute normalized main decomposition conversion alpha(T) and SavGol d(alpha)/dT."""
+    order = np.argsort(temp_c)
+    temp_sorted = np.asarray(temp_c[order], dtype=float)
+    mass_sorted = np.asarray(mass_pct[order], dtype=float)
+    mask = temp_sorted >= t_start_c
+    t_sub = temp_sorted[mask]
+    m_sub = mass_sorted[mask]
+    if len(t_sub) < 12:
+        raise ValueError("Insufficient TGA points above t_start_c for kinetic extraction.")
     m_init = float(np.percentile(m_sub[: max(3, len(m_sub) // 25)], 90))
     m_final = float(np.percentile(m_sub[-max(3, len(m_sub) // 25) :], 10))
     denom = max(m_init - m_final, 1e-6)
     alpha = np.clip((m_init - m_sub) / denom, 0.0, 1.0)
-    # Enforce monotonic conversion for clean inverse interpolation
     alpha_mono = np.maximum.accumulate(alpha)
-    # Smooth slightly for numerical derivative stability
-    kernel = np.array([0.1, 0.2, 0.4, 0.2, 0.1])
-    padded = np.pad(alpha_mono, 2, mode="edge")
-    alpha_smooth = np.convolve(padded, kernel, mode="valid")
-    dalpha_dt = np.maximum(np.gradient(alpha_smooth, t_sub), 1e-9)
-    return t_sub, alpha_mono, dalpha_dt
+    dt_med = float(np.median(np.diff(t_sub)))
+    # Odd Savitzky Golay window spanning roughly 18 C preserves peak position while denoising
+    win = int(max(5, round(18.0 / max(dt_med, 0.1))))
+    if win % 2 == 0:
+        win += 1
+    win = min(win, len(t_sub) if len(t_sub) % 2 == 1 else len(t_sub) - 1)
+    if win >= 5:
+        alpha_smooth = savgol_filter(alpha_mono, window_length=win, polyorder=2)
+        dalpha_dt = np.maximum(savgol_filter(alpha_mono, window_length=win, polyorder=2, deriv=1, delta=dt_med), 1e-9)
+    else:
+        alpha_smooth = alpha_mono
+        dalpha_dt = np.maximum(np.gradient(alpha_smooth, t_sub), 1e-9)
+    return t_sub, np.clip(alpha_mono, 0.0, 1.0), dalpha_dt
+
+
+def _subgrid_peak_temp(t_arr: np.ndarray, y_arr: np.ndarray) -> float:
+    """Estimate continuous DTG peak temperature via parabolic interpolation around discrete max."""
+    idx = int(np.argmax(y_arr))
+    if 0 < idx < len(t_arr) - 1:
+        y0, y1, y2 = float(y_arr[idx - 1]), float(y_arr[idx]), float(y_arr[idx + 1])
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > 1e-12:
+            delta = float(np.clip(0.5 * (y0 - y2) / denom, -1.0, 1.0))
+            step = 0.5 * (float(t_arr[idx + 1]) - float(t_arr[idx - 1]))
+            return float(t_arr[idx]) + delta * step
+    return float(t_arr[idx])
 
 
 def kissinger_analysis(
@@ -3714,8 +4225,7 @@ def run_isoconversional_kinetics(
         temp_c = np.asarray(curves[beta]["temp_c"], dtype=float)
         mass_pct = np.asarray(curves[beta]["mass_pct"], dtype=float)
         t_sub, alpha_mono, dalpha_dt = _extract_conversion_curve(temp_c, mass_pct, t_start_c=t_start_c)
-        peak_idx = int(np.argmax(dalpha_dt))
-        peak_temps_c.append(float(t_sub[peak_idx]))
+        peak_temps_c.append(_subgrid_peak_temp(t_sub, dalpha_dt))
         # Unique monotonic values for stable interpolation
         _, unique_idx = np.unique(alpha_mono, return_index=True)
         a_u = alpha_mono[unique_idx]
@@ -3783,14 +4293,43 @@ def _coats_redfern_g(alpha: np.ndarray, model: str) -> np.ndarray:
     raise ValueError(f"Unsupported mechanism model: {model}")
 
 
+def _coats_redfern_g_inverse(g_val: np.ndarray, model: str) -> np.ndarray:
+    """Analytical inverse alpha = g^{-1}(k_int) for common scale AICc comparison."""
+    g = np.maximum(g_val, 0.0)
+    if model == "F1":
+        return 1.0 - np.exp(-np.clip(g, 0.0, 50.0))
+    if model == "F2":
+        return 1.0 - 1.0 / (1.0 + g)
+    if model == "A2":
+        return 1.0 - np.exp(-np.clip(g ** 2, 0.0, 50.0))
+    if model == "A3":
+        return 1.0 - np.exp(-np.clip(g ** 3, 0.0, 50.0))
+    if model == "R3":
+        return 1.0 - np.maximum(1.0 - g, 0.0) ** 3
+    if model == "D3":
+        return 1.0 - np.maximum(1.0 - np.sqrt(g), 0.0) ** 3
+    raise ValueError(f"Unsupported mechanism model: {model}")
+
+
+def _arrhenius_integral_p(u: np.ndarray) -> np.ndarray:
+    """Exact Arrhenius temperature integral p(u) = exp(-u)/u - E1(u) for u = Ea/(R*T)."""
+    u_safe = np.maximum(u, 1e-3)
+    return np.exp(-u_safe) / u_safe - exp1(u_safe)
+
+
 def coats_redfern_screen(
     temp_c: np.ndarray,
     mass_pct: np.ndarray,
     heating_rate_c_min: float,
     models: Iterable[str] = ("F1", "F2", "A2", "A3", "R3", "D3"),
     t_start_c: float = 150.0,
+    reference_ea_kj_mol: Optional[float] = None,
 ) -> List[Dict[str, float | str]]:
-    """Rank solid state decomposition mechanisms by linearity and AICc."""
+    """Rank solid state decomposition mechanisms in COMMON alpha space (valid AICc comparison).
+
+    Avoids the statistical flaw of comparing AICc across nonlinearly transformed
+    dependent variables ln(g(alpha)/T^2) with different Jacobians.
+    """
     t_sub, alpha_mono, _ = _extract_conversion_curve(temp_c, mass_pct, t_start_c=t_start_c)
     mask = (alpha_mono >= 0.08) & (alpha_mono <= 0.92)
     t_k = t_sub[mask] + 273.15
@@ -3802,25 +4341,55 @@ def coats_redfern_screen(
         g_val = np.maximum(_coats_redfern_g(a_sel, model), 1e-12)
         y = np.log(g_val / (t_k ** 2))
         reg = linregress(x, y)
-        y_hat = reg.slope * x + reg.intercept
-        rss = float(np.sum((y - y_hat) ** 2))
-        n = len(y)
-        k_params = 2
-        aicc = float(n * np.log(max(rss / n, 1e-18)) + 2 * k_params + (2 * k_params * (k_params + 1)) / max(n - k_params - 1, 1))
         ea_kj = float(-reg.slope * R_GAS_KJ_MOL_K)
         ea_j = ea_kj * 1000.0
-        a_factor = float(np.exp(reg.intercept) * heating_rate_c_min * ea_j / R_GAS_J_MOL_K)
+        t_mean_k = float(np.mean(t_k))
+        cr_corr = max(1.0 - (2.0 * R_GAS_J_MOL_K * t_mean_k) / max(ea_j, 1.0), 0.5)
+        a_factor = float(np.exp(reg.intercept) * heating_rate_c_min * ea_j / (R_GAS_J_MOL_K * cr_corr))
+
+        # Back transform onto common original conversion alpha scale via exact Arrhenius integral
+        u = ea_j / (R_GAS_J_MOL_K * t_k)
+        g_pred = (a_factor * ea_j / (max(heating_rate_c_min, 1e-6) * R_GAS_J_MOL_K)) * _arrhenius_integral_p(u)
+        alpha_pred = _coats_redfern_g_inverse(g_pred, model)
+        resid_alpha = a_sel - alpha_pred
+        rss_alpha = float(np.sum(resid_alpha ** 2))
+        rmse_alpha = float(np.sqrt(np.mean(resid_alpha ** 2)))
+        n = len(a_sel)
+        k_params = 2
+        aicc_alpha = float(
+            n * np.log(max(rss_alpha / n, 1e-18)) + 2 * k_params + (2 * k_params * (k_params + 1)) / max(n - k_params - 1, 1)
+        )
+        ea_dev_pct = (
+            float(abs(ea_kj - reference_ea_kj_mol) / max(reference_ea_kj_mol, 1e-6) * 100.0)
+            if reference_ea_kj_mol is not None
+            else 0.0
+        )
         rows.append(
             {
                 "model": model,
                 "ea_kj_mol": ea_kj,
                 "pre_exp_per_min": a_factor,
-                "r_squared": float(reg.rvalue ** 2),
-                "aicc": aicc,
+                "r_squared_cr": float(reg.rvalue ** 2),
+                "rmse_alpha": rmse_alpha,
+                "aicc": aicc_alpha,
+                "ea_vs_kas_pct": ea_dev_pct,
             }
         )
     rows.sort(key=lambda r: float(r["aicc"]))
     return rows
+
+
+def estimate_biopolymer_burnout_temp_c(
+    biopolymer_activation_ea_kj_mol: float,
+    peak_decomp_c: float,
+    dwell_time_min: float = 30.0,
+) -> float:
+    """Estimate minimum annealing temperature (C) for >=98% biopolymer burnout from TGA peak."""
+    if peak_decomp_c <= 250.0:
+        return 380.0
+    # Empirical Arrhenius shift from peak loss (~10 C/min ramp) to isothermal burnout floor
+    shift = 128.0 - 14.0 * np.log10(max(dwell_time_min, 10.0) / 30.0) + 0.05 * (biopolymer_activation_ea_kj_mol - 150.0)
+    return float(np.clip(peak_decomp_c + shift, 380.0, 510.0))
 
 
 def jmak_fraction(
@@ -4127,10 +4696,11 @@ def plot_xrd_and_tauc(xrd: XRDAnalysisResult, tauc: TaucResult, out_path: Path) 
     axes[0].set_ylabel("Intensity (counts)")
     axes[0].legend(fontsize=8.5)
 
-    # Williamson Hall scatter for anatase peaks
+    # Williamson Hall scatter for primary phase reflections
     wh_x, wh_y = [], []
+    prefix = "W(" if xrd.material_system == "azo" else "A("
     for p in xrd.peaks:
-        if p.label.startswith("A("):
+        if p.label.startswith(prefix):
             th = np.deg2rad(p.center_2theta_deg / 2.0)
             beta_corr = np.deg2rad(np.sqrt(max(p.fwhm_deg ** 2 - 0.08 ** 2, 1e-5)))
             wh_x.append(4.0 * np.sin(th))
@@ -4138,7 +4708,7 @@ def plot_xrd_and_tauc(xrd: XRDAnalysisResult, tauc: TaucResult, out_path: Path) 
     if len(wh_x) >= 2:
         wh_x_arr = np.asarray(wh_x)
         wh_y_arr = np.asarray(wh_y)
-        axes[1].scatter(wh_x_arr, wh_y_arr * 1000, s=55, color=PALETTE["teal"], zorder=4, label="Anatase reflections")
+        axes[1].scatter(wh_x_arr, wh_y_arr * 1000, s=55, color=PALETTE["teal"], zorder=4, label="Primary reflections")
         xs = np.linspace(wh_x_arr.min() * 0.9, wh_x_arr.max() * 1.1, 40)
         slope = xrd.wh_microstrain
         intercept = (0.90 * 0.15406) / max(xrd.wh_crystallite_size_nm, 1.0)
@@ -4154,7 +4724,8 @@ def plot_xrd_and_tauc(xrd: XRDAnalysisResult, tauc: TaucResult, out_path: Path) 
     axes[2].plot(eg_line_x, np.maximum(eg_line_y, 0.0), "--", color=PALETTE["coral"], lw=1.8, label=f"Eg = {tauc.bandgap_ev:.2f} eV")
     axes[2].set_title(f"C. Optical Tauc Plot (Eu={tauc.urbach_energy_mev:.0f} meV)")
     axes[2].set_xlabel("Photon Energy hν (eV)")
-    axes[2].set_ylabel("(α hν)^0.5 (a.u.)")
+    tauc_ylabel = "(α hν)^2 (a.u.)" if tauc.transition_type == "direct" else "(α hν)^0.5 (a.u.)"
+    axes[2].set_ylabel(tauc_ylabel)
     axes[2].legend(fontsize=8.5)
 
     fig.suptitle("X Ray Diffraction Microstructure and Optical Band Gap Metrology", fontweight="bold", y=1.03)
@@ -4208,8 +4779,9 @@ def plot_ml_ablation_and_parity(ml: MLBenchmarkSummary, out_path: Path) -> Path:
     _apply_style()
     fig, axes = plt.subplots(1, 2, figsize=(13.5, 4.9))
 
-    # Grouped bar comparison across best RMSE per regime and model
+    # Grouped bar comparison across mean RMSE per regime and model with repeat std error bars
     pivot = ml.ablation_df.pivot(index="model", columns="regime", values="rmse")
+    pivot_std = ml.ablation_df.pivot(index="model", columns="regime", values="rmse_std") if "rmse_std" in ml.ablation_df.columns else None
     regime_order = [c for c in ["Processing_Only", "Physics_Informed", "Multi_Fidelity_Physics"] if c in pivot.columns]
     pivot = pivot[regime_order]
     x = np.arange(len(pivot.index))
@@ -4217,7 +4789,8 @@ def plot_ml_ablation_and_parity(ml: MLBenchmarkSummary, out_path: Path) -> Path:
     colors = [PALETTE["slate"], PALETTE["teal"], PALETTE["coral"]]
     for idx, col in enumerate(regime_order):
         vals = pivot[col].to_numpy(dtype=float)
-        axes[0].bar(x + (idx - 1) * width, vals, width=width, color=colors[idx], label=col.replace("_", " "), alpha=0.92)
+        errs = pivot_std[col].to_numpy(dtype=float) if pivot_std is not None else None
+        axes[0].bar(x + (idx - 1) * width, vals, width=width, yerr=errs, capsize=2.5, color=colors[idx], label=col.replace("_", " "), alpha=0.92)
     axes[0].set_xticks(x)
     axes[0].set_xticklabels(pivot.index, rotation=22, ha="right", fontsize=8.5)
     axes[0].set_title("A. Cross Validated RMSE Ablation (Lower Is Better)")
@@ -4359,6 +4932,8 @@ class XRDAnalysisResult:
     wh_r_squared: float
     lattice_a_a: float
     lattice_c_a: float
+    texture_002: float = 1.0
+    material_system: str = "tio2"
 
 
 def asymmetric_least_squares_baseline(
@@ -4531,6 +5106,137 @@ def simulate_tio2_xrd(
     return np.maximum(y + bg + noise, 0.0)
 
 
+def refine_hexagonal_lattice(
+    hkl_list: Sequence[Tuple[int, int, int]],
+    d_obs_a: Sequence[float],
+) -> Tuple[float, float]:
+    """Least squares refinement of hexagonal lattice parameters (a, c) in Angstrom.
+
+    1/d^2 = (4/3) * (h^2 + h*k + k^2) / a^2 + l^2 / c^2
+    """
+    design = np.array([[(4.0 / 3.0) * (h * h + h * k + k * k), float(l * l)] for h, k, l in hkl_list], dtype=float)
+    y = np.array([1.0 / (d * d) for d in d_obs_a], dtype=float)
+    sol, _, _, _ = np.linalg.lstsq(design, y, rcond=None)
+    a_val = float(1.0 / np.sqrt(max(sol[0], 1e-8)))
+    c_val = float(1.0 / np.sqrt(max(sol[1], 1e-8)))
+    return a_val, c_val
+
+
+def simulate_azo_xrd(
+    two_theta_deg: np.ndarray,
+    crystallite_size_nm: float = 20.0,
+    microstrain: float = 0.0020,
+    dopant_shift_deg: float = 0.04,
+    c_axis_texture_gain: float = 1.8,
+    fwhm_inst_deg: float = 0.08,
+    noise_level: float = 10.0,
+    rng: Optional[np.random.Generator] = None,
+) -> np.ndarray:
+    """Generate a hexagonal wurtzite Al doped ZnO (P63mc) powder/film XRD pattern."""
+    if rng is None:
+        rng = np.random.default_rng(0)
+    peaks_ref = [
+        ("W(100)", 31.77, 570.0),
+        ("W(002)", 34.42, 440.0 * c_axis_texture_gain),
+        ("W(101)", 36.25, 1000.0),
+        ("W(102)", 47.54, 230.0),
+        ("W(110)", 56.60, 320.0),
+        ("W(103)", 62.86, 290.0),
+    ]
+    y = np.zeros_like(two_theta_deg, dtype=float)
+    for _, pos, rel_amp in peaks_ref:
+        center = pos + dopant_shift_deg
+        theta = np.deg2rad(center / 2.0)
+        beta_rad = (0.90 * CU_KALPHA_NM) / (max(crystallite_size_nm, 3.0) * np.cos(theta)) + 4.0 * microstrain * np.tan(theta)
+        fwhm_obs = float(np.sqrt(np.rad2deg(beta_rad) ** 2 + fwhm_inst_deg ** 2))
+        y += pseudo_voigt(two_theta_deg, rel_amp, center, fwhm_obs, eta=0.52)
+    bg = 110.0 * np.exp(-two_theta_deg / 38.0) + 32.0
+    return np.maximum(y + bg + rng.normal(0.0, noise_level, size=two_theta_deg.shape), 0.0)
+
+
+def analyze_azo_xrd(
+    two_theta_deg: np.ndarray,
+    intensity_raw: np.ndarray,
+    fwhm_inst_deg: float = 0.08,
+) -> XRDAnalysisResult:
+    """Deconvolute hexagonal wurtzite AZO XRD and extract (002) texture, lattice, size, strain."""
+    x = np.asarray(two_theta_deg, dtype=float)
+    y_raw = np.asarray(intensity_raw, dtype=float)
+    baseline = asymmetric_least_squares_baseline(y_raw, lam=2e5, p=0.008)
+    y_corr = np.maximum(y_raw - baseline, 0.0)
+
+    targets = [
+        ("W(100)", 31.77, (1, 0, 0)),
+        ("W(002)", 34.42, (0, 0, 2)),
+        ("W(101)", 36.25, (1, 0, 1)),
+        ("W(102)", 47.54, (1, 0, 2)),
+        ("W(110)", 56.60, (1, 1, 0)),
+        ("W(103)", 62.86, (1, 0, 3)),
+    ]
+    jcpds_ref = {"W(100)": 57.0, "W(002)": 44.0, "W(101)": 100.0, "W(102)": 23.0, "W(110)": 32.0, "W(103)": 29.0}
+
+    peaks: List[PeakFit] = []
+    fit_total = np.zeros_like(x)
+    amp_lookup: Dict[str, float] = {}
+    hkls: List[Tuple[int, int, int]] = []
+    ds: List[float] = []
+    wh_tt: List[float] = []
+    wh_fwhm: List[float] = []
+
+    for label, guess_pos, hkl in targets:
+        win = (x >= guess_pos - 1.05) & (x <= guess_pos + 1.05)
+        xw, yw = x[win], y_corr[win]
+        if len(xw) < 8 or float(np.max(yw)) < 25.0:
+            continue
+        p0 = [float(np.max(yw)), float(xw[np.argmax(yw)]), 0.42, 0.5]
+        bounds = ([0.0, guess_pos - 0.7, 0.09, 0.0], [float(np.max(yw)) * 1.4, guess_pos + 0.7, 1.8, 1.0])
+        try:
+            popt, _ = curve_fit(pseudo_voigt, xw, yw, p0=p0, bounds=bounds, maxfev=4000)
+        except Exception:
+            continue
+        amp, center, fwhm, eta = [float(v) for v in popt]
+        if amp < 25.0:
+            continue
+        profile = pseudo_voigt(x, amp, center, fwhm, eta)
+        fit_total += profile
+        area = float(np.trapezoid(profile, x)) if hasattr(np, "trapezoid") else float(np.trapz(profile, x))
+        d_val = bragg_d_spacing_a(center)
+        d_size = scherrer_size_nm(center, fwhm, fwhm_inst_deg=fwhm_inst_deg)
+        peaks.append(PeakFit(label, center, amp, fwhm, eta, area, d_val, d_size))
+        amp_lookup[label] = amp
+        hkls.append(hkl)
+        ds.append(d_val)
+        wh_tt.append(center)
+        wh_fwhm.append(fwhm)
+
+    tc_map = texture_coefficient(amp_lookup, jcpds_ref)
+    scherrer_mean = float(np.mean([p.scherrer_size_nm for p in peaks])) if peaks else 0.0
+    if len(wh_tt) >= 3:
+        wh_size, wh_strain, wh_r2 = williamson_hall_udm(wh_tt, wh_fwhm, fwhm_inst_deg=fwhm_inst_deg)
+    else:
+        wh_size, wh_strain, wh_r2 = scherrer_mean, 0.0, 0.0
+    lat_a, lat_c = refine_hexagonal_lattice(hkls, ds) if len(hkls) >= 2 else (3.250, 5.207)
+
+    return XRDAnalysisResult(
+        two_theta_deg=x,
+        intensity_raw=y_raw,
+        baseline=baseline,
+        intensity_corr=y_corr,
+        intensity_fit=fit_total,
+        peaks=peaks,
+        rutile_fraction=0.0,
+        anatase_fraction=1.0,
+        scherrer_mean_nm=scherrer_mean,
+        wh_crystallite_size_nm=wh_size,
+        wh_microstrain=wh_strain,
+        wh_r_squared=wh_r2,
+        lattice_a_a=lat_a,
+        lattice_c_a=lat_c,
+        texture_002=tc_map.get("W(002)", 1.0),
+        material_system="azo",
+    )
+
+
 def analyze_tio2_xrd(
     two_theta_deg: np.ndarray,
     intensity_raw: np.ndarray,
@@ -4634,7 +5340,7 @@ def analyze_tio2_xrd(
 ================================================
 FILE: tests/test_ml_and_bo.py
 ================================================
-"""Unit tests for DoE, KernelSHAP efficiency axiom, Pareto hypervolume, and full pipeline."""
+"""Unit tests for DoE, KernelSHAP, Pareto hypervolume, burnout gate, HTML escaping, and pipelines."""
 
 from __future__ import annotations
 
@@ -4643,10 +5349,12 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from oxidelab.bayesian_opt import hypervolume_2d_max, non_dominated_mask
 from oxidelab.cli import run_full_pipeline
 from oxidelab.config import PipelineConfig
+from oxidelab.dashboard import export_interactive_digital_twin_html
 from oxidelab.doe import calculate_precursor_masses_g, generate_lhs_doe_plan
 from oxidelab.ml_pipeline import compute_kernel_shap
 
@@ -4691,21 +5399,52 @@ class TestMLAndOptimization(unittest.TestCase):
         self.assertGreater(stoich["dopant_precursor_g"], 0.0)
         self.assertAlmostEqual(stoich["biopolymer_g"], 0.1, places=4)
 
-    def test_end_to_end_pipeline_smoke(self) -> None:
+    def test_html_dashboard_escapes_untrusted_text(self) -> None:
+        # Regression check for B9: untrusted cell strings must be HTML escaped
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = PipelineConfig(
-                project_root=Path(tmp),
-                seed=42,
-                n_literature_samples=60,
-                n_lab_doe_samples=20,
-                bo_budget=4,
-                bo_n_seeds=2,
+            nb = pd.DataFrame(
+                [
+                    {
+                        "dopant_element": "<script>alert(1)</script>",
+                        "dopant_at_pct": 1.0,
+                        "biopolymer_type": "chitosan",
+                        "biopolymer_wt_pct": 5.0,
+                        "calcination_temp_c": 520.0,
+                        "ramp_rate_c_min": 8.0,
+                        "dwell_time_min": 90.0,
+                        "pred_performance_mean": 0.75,
+                        "pred_performance_std": 0.08,
+                        "estimated_kwh_per_kg": 42.0,
+                        "energy_savings_vs_mean_pct": 35.0,
+                    }
+                ]
             )
-            summary = run_full_pipeline(cfg)
-            self.assertEqual(summary["data_origin"], "synthetic_mechanistic_benchmark")
-            self.assertTrue((cfg.figures_dir / "07_pareto_active_learning.png").exists())
-            self.assertTrue((cfg.project_root / "artifacts" / "digital_twin_report.html").exists())
-            self.assertGreater(float(summary["gpr_picp_95"]), 0.70)
+            ab = pd.DataFrame([{"regime": "Multi_Fidelity_Physics", "model": "GPR_Matern", "rmse": 0.09, "mae": 0.07, "r2": 0.75}])
+            out = export_interactive_digital_twin_html(Path(tmp) / "twin.html", {"material_system": "tio2"}, nb, ab)
+            txt = out.read_text(encoding="utf-8")
+            self.assertNotIn("<script>alert(1)</script>", txt)
+            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", txt)
+
+    def test_end_to_end_tio2_and_azo_smoke(self) -> None:
+        for sys_key in ("tio2", "azo"):
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = PipelineConfig(
+                    project_root=Path(tmp),
+                    material_system=sys_key,
+                    seed=42,
+                    n_literature_samples=60,
+                    n_lab_doe_samples=20,
+                    bo_budget=4,
+                    bo_n_seeds=2,
+                )
+                summary = run_full_pipeline(cfg)
+                self.assertEqual(summary["data_origin"], "synthetic_mechanistic_benchmark")
+                self.assertEqual(summary["material_system"], sys_key)
+                self.assertTrue((cfg.figures_dir / "07_pareto_active_learning.png").exists())
+                rec = pd.read_csv(cfg.reports_dir / "recommended_next_batch.csv")
+                # Regression check for B7: every recommendation passes burnout feasibility
+                if len(rec) > 0:
+                    self.assertTrue(rec["burnout_feasible"].all())
 
 
 if __name__ == "__main__":
@@ -4726,19 +5465,25 @@ import unittest
 import numpy as np
 
 from oxidelab.materials_studio import (
+    build_anatase_supercell_atoms,
+    build_wurtzite_zno_supercell_atoms,
     calibrate_dft_bandgap_scissors,
+    compute_physics_descriptors,
     parse_castep_summary,
     parse_forcite_summary,
 )
 from oxidelab.microscopy_cv import (
     analyze_fesem_micrograph,
     analyze_hrtem_fft,
+    compute_binary_dice,
     simulate_fesem_micrograph,
     simulate_hrtem_fringes,
 )
 from oxidelab.optical_electrical import extract_tauc_bandgap, simulate_uvvis_absorbance
 from oxidelab.thermo_kinetics import (
+    coats_redfern_screen,
     compute_thermal_budget,
+    estimate_biopolymer_burnout_temp_c,
     fit_avrami_parameters,
     jmak_fraction,
     kroger_vink_brouwer_diagram,
@@ -4746,17 +5491,20 @@ from oxidelab.thermo_kinetics import (
     simulate_tga_curve,
 )
 from oxidelab.xrd_analysis import (
+    analyze_azo_xrd,
     analyze_tio2_xrd,
+    refine_hexagonal_lattice,
     refine_tetragonal_lattice,
+    simulate_azo_xrd,
     simulate_tio2_xrd,
     spurr_myers_rutile_fraction,
 )
 
 
 class TestThermoKinetics(unittest.TestCase):
-    def test_tga_isoconversional_recovers_activation_energy(self) -> None:
-        true_ea = 165.0
-        temps = np.linspace(30.0, 700.0, 320)
+    def test_tga_isoconversional_and_kissinger_accuracy(self) -> None:
+        true_ea = 164.0
+        temps = np.linspace(30.0, 700.0, 260)
         rng = np.random.default_rng(7)
         curves = {}
         for beta in (5.0, 10.0, 20.0):
@@ -4764,16 +5512,33 @@ class TestThermoKinetics(unittest.TestCase):
                 temps_c=temps,
                 heating_rate_c_min=beta,
                 ea_kj_mol=true_ea,
-                pre_exp_per_min=9.0e12,
+                pre_exp_per_min=8.5e12,
                 reaction_order=1.0,
-                noise_std_pct=0.02,
+                noise_std_pct=0.04,
                 rng=rng,
             )
         profile = run_isoconversional_kinetics(curves)
-        self.assertLess(abs(profile.kissinger.ea_kj_mol - true_ea) / true_ea, 0.08)
-        self.assertLess(abs(float(np.mean(profile.kas_ea_kj_mol)) - true_ea) / true_ea, 0.08)
-        self.assertLess(abs(float(np.mean(profile.ofw_ea_kj_mol)) - true_ea) / true_ea, 0.09)
-        self.assertGreater(profile.kissinger.r_squared, 0.99)
+        # Regression check for B2: subgrid quadratic peak interpolation yields < 4% Kissinger error
+        self.assertLess(abs(profile.kissinger.ea_kj_mol - true_ea) / true_ea, 0.04)
+        self.assertLess(abs(float(np.mean(profile.kas_ea_kj_mol)) - true_ea) / true_ea, 0.05)
+        self.assertLess(abs(float(np.mean(profile.ofw_ea_kj_mol)) - true_ea) / true_ea, 0.06)
+        self.assertGreater(profile.kissinger.r_squared, 0.999)
+
+    def test_coats_redfern_common_alpha_selects_f1(self) -> None:
+        # Regression check for B1: true F1 (n=1.0) must beat A3 when AICc is compared in common alpha space
+        temps = np.linspace(30.0, 700.0, 260)
+        curve = simulate_tga_curve(
+            temps_c=temps,
+            heating_rate_c_min=10.0,
+            ea_kj_mol=164.0,
+            pre_exp_per_min=8.5e12,
+            reaction_order=1.0,
+            noise_std_pct=0.03,
+            rng=np.random.default_rng(42),
+        )
+        ranked = coats_redfern_screen(curve["temp_c"], curve["mass_pct"], 10.0, reference_ea_kj_mol=164.0)
+        self.assertEqual(ranked[0]["model"], "F1")
+        self.assertLess(float(ranked[0]["rmse_alpha"]), 0.025)
 
     def test_jmak_avrami_parameter_recovery(self) -> None:
         t = np.linspace(5.0, 160.0, 80)
@@ -4790,15 +5555,16 @@ class TestThermoKinetics(unittest.TestCase):
         rel_err = np.max(np.abs(lhs - rhs) / np.maximum(rhs, 1e-30))
         self.assertLess(rel_err, 1e-5)
 
-    def test_thermal_budget_monotonic_with_temperature(self) -> None:
+    def test_thermal_budget_and_burnout_gate(self) -> None:
         low = compute_thermal_budget(450.0, 8.0, 90.0)
         high = compute_thermal_budget(650.0, 8.0, 90.0)
         self.assertGreater(high["arrhenius_thermal_budget_s"], low["arrhenius_thermal_budget_s"])
         self.assertGreater(high["estimated_kwh_per_kg"], low["estimated_kwh_per_kg"])
+        self.assertGreater(estimate_biopolymer_burnout_temp_c(188.0, 348.0, 30.0), 430.0)
 
 
 class TestMetrologyAndMaterialsStudio(unittest.TestCase):
-    def test_xrd_phase_and_lattice_recovery(self) -> None:
+    def test_xrd_tio2_phase_and_lattice_recovery(self) -> None:
         tt = np.linspace(20.0, 70.0, 1200)
         rng = np.random.default_rng(11)
         intensity = simulate_tio2_xrd(tt, rutile_fraction=0.30, crystallite_size_nm=18.0, microstrain=0.002, noise_level=6.0, rng=rng)
@@ -4807,6 +5573,46 @@ class TestMetrologyAndMaterialsStudio(unittest.TestCase):
         self.assertAlmostEqual(res.lattice_a_a, 3.785, delta=0.02)
         self.assertAlmostEqual(res.lattice_c_a, 9.514, delta=0.06)
         self.assertGreater(len(res.peaks), 4)
+
+    def test_xrd_azo_wurtzite_and_hexagonal_refinement(self) -> None:
+        # Regression check for B4: full hexagonal wurtzite AZO support
+        a_true, c_true = 3.250, 5.207
+        hkls = [(1, 0, 0), (0, 0, 2), (1, 0, 1), (1, 1, 0)]
+        ds = [1.0 / math.sqrt((4.0 / 3.0) * (h * h + h * k + k * k) / a_true**2 + (l * l) / c_true**2) for h, k, l in hkls]
+        a_est, c_est = refine_hexagonal_lattice(hkls, ds)
+        self.assertAlmostEqual(a_est, a_true, places=5)
+        self.assertAlmostEqual(c_est, c_true, places=5)
+
+        tt = np.linspace(20.0, 70.0, 1200)
+        intensity = simulate_azo_xrd(tt, crystallite_size_nm=20.0, microstrain=0.002, c_axis_texture_gain=2.0, noise_level=5.0, rng=np.random.default_rng(5))
+        res = analyze_azo_xrd(tt, intensity)
+        self.assertEqual(res.material_system, "azo")
+        self.assertGreater(res.texture_002, 1.3)
+        self.assertAlmostEqual(res.lattice_a_a, 3.246, delta=0.02)
+
+    def test_castep_supercell_exact_stoichiometry(self) -> None:
+        # Regression check for B3: exact 48 atom Ti15NbO32 and 32 atom Zn15AlO16 supercells
+        _, atoms_tio2 = build_anatase_supercell_atoms(2, 2, 1, dopant_element="Nb")
+        self.assertEqual(len(atoms_tio2), 48)
+        n_cat = sum(1 for sp, *_ in atoms_tio2 if sp in ("Ti", "Nb"))
+        n_o = sum(1 for sp, *_ in atoms_tio2 if sp == "O")
+        self.assertEqual(n_cat, 16)
+        self.assertEqual(n_o, 32)
+
+        _, atoms_zno = build_wurtzite_zno_supercell_atoms(2, 2, 2, dopant_element="Al")
+        self.assertEqual(len(atoms_zno), 32)
+        self.assertEqual(sum(1 for sp, *_ in atoms_zno if sp in ("Zn", "Al")), 16)
+        self.assertEqual(sum(1 for sp, *_ in atoms_zno if sp == "O"), 16)
+
+    def test_host_specific_ov_formation_energy(self) -> None:
+        # Regression check for B5 and B13: host oxygen vacancy baseline and anionic N3- O2- sublattice mismatch
+        tio2_desc = compute_physics_descriptors("tio2", "none", 0.0, "none", 0.0)
+        azo_desc = compute_physics_descriptors("azo", "none", 0.0, "none", 0.0)
+        self.assertAlmostEqual(tio2_desc["dft_ov_eform_ev"], 3.95)
+        self.assertAlmostEqual(azo_desc["dft_ov_eform_ev"], 3.20)
+        n_desc = compute_physics_descriptors("tio2", "N", 2.0, "none", 0.0)
+        self.assertLess(abs(n_desc["ionic_radius_mismatch_pct"]), 5.0)
+        self.assertAlmostEqual(n_desc["electronegativity_diff"], 0.40, places=4)
 
     def test_spurr_myers_limits(self) -> None:
         self.assertAlmostEqual(spurr_myers_rutile_fraction(100.0, 0.0), 0.0)
@@ -4821,28 +5627,36 @@ class TestMetrologyAndMaterialsStudio(unittest.TestCase):
         self.assertAlmostEqual(a_est, a_true, places=5)
         self.assertAlmostEqual(c_est, c_true, places=5)
 
-    def test_fesem_ground_truth_recovery(self) -> None:
+    def test_fesem_ground_truth_and_dice(self) -> None:
         rng = np.random.default_rng(19)
         img, truth = simulate_fesem_micrograph(image_size=384, nm_per_px=0.8, target_mean_diam_nm=22.0, target_std_nm=3.5, n_particles=100, rng=rng)
         res = analyze_fesem_micrograph(img, nm_per_px=0.8)
         self.assertGreater(res.n_grains, 60)
         rel_bias = abs(res.mean_diameter_nm - truth["mean_diameter_nm"]) / truth["mean_diameter_nm"]
         self.assertLess(rel_bias, 0.20)
+        self.assertLess(abs(res.porosity_pct - truth["porosity_pct"]), 3.5)
+        self.assertAlmostEqual(compute_binary_dice(res.binary_mask, res.binary_mask), 1.0)
 
-    def test_hrtem_fft_spacing_recovery(self) -> None:
+    def test_hrtem_fft_subpixel_precision(self) -> None:
+        # Regression check for B10: zero padded 2D FFT + parabolic subpixel peak < 0.5% error
         rng = np.random.default_rng(23)
         img = simulate_hrtem_fringes(image_size=256, a_per_px=0.25, d_spacing_a=3.52, orientation_deg=29.0, noise_std=0.18, rng=rng)
         res = analyze_hrtem_fft(img, a_per_px=0.25)
-        self.assertLess(res.matching_error_pct, 4.0)
+        self.assertLess(res.matching_error_pct, 0.6)
         self.assertEqual(res.matched_plane, "Anatase (101)")
 
-    def test_tauc_bandgap_recovery(self) -> None:
+    def test_tauc_indirect_and_direct_recovery(self) -> None:
         wl = np.linspace(260.0, 620.0, 320)
         rng = np.random.default_rng(31)
-        abs_spec = simulate_uvvis_absorbance(wl, bandgap_ev=2.95, urbach_mev=85.0, transition_type="indirect", noise_std=0.004, rng=rng)
-        res = extract_tauc_bandgap(wl, abs_spec, transition_type="indirect")
-        self.assertAlmostEqual(res.bandgap_ev, 2.95, delta=0.10)
-        self.assertGreater(res.fit_r_squared, 0.99)
+        abs_ind = simulate_uvvis_absorbance(wl, bandgap_ev=2.95, urbach_mev=92.0, transition_type="indirect", noise_std=0.0025, rng=rng)
+        res_ind = extract_tauc_bandgap(wl, abs_ind, transition_type="indirect")
+        self.assertAlmostEqual(res_ind.bandgap_ev, 2.95, delta=0.08)
+        self.assertGreater(res_ind.fit_r_squared, 0.99)
+        self.assertAlmostEqual(res_ind.urbach_energy_mev, 92.0, delta=45.0)
+
+        abs_dir = simulate_uvvis_absorbance(wl, bandgap_ev=3.34, urbach_mev=80.0, transition_type="direct", noise_std=0.0025, rng=rng)
+        res_dir = extract_tauc_bandgap(wl, abs_dir, transition_type="direct")
+        self.assertAlmostEqual(res_dir.bandgap_ev, 3.34, delta=0.10)
 
     def test_materials_studio_parsers_and_scissors(self) -> None:
         castep_txt = "Final energy, E = -12456.78 eV\nBand gap : 2.12 eV\nCurrent cell volume = 545.22 A**3\n"

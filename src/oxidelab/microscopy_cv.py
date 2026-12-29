@@ -291,8 +291,9 @@ def analyze_hrtem_fft(
     image_gray: np.ndarray,
     a_per_px: float = 0.25,
     reference_planes: Optional[Dict[str, float]] = None,
+    pad_size: int = 1024,
 ) -> HRTEMFringeResult:
-    """Extract lattice interplanar d spacing and orientation from HRTEM 2D FFT."""
+    """Extract lattice interplanar d spacing using zero padded 2D FFT and subpixel peak refinement."""
     if reference_planes is None:
         reference_planes = {
             "Anatase (101)": 3.520,
@@ -308,35 +309,55 @@ def analyze_hrtem_fft(
         img = img / 255.0
     img = img - np.mean(img)
 
-    # Apply Hann window to eliminate spectral leakage from image borders
     win_1d = np.hanning(img.shape[0])
     win_2d = np.outer(win_1d, np.hanning(img.shape[1]))
-    fft_shift = np.fft.fftshift(np.fft.fft2(img * win_2d))
+    h_pad = max(pad_size, img.shape[0])
+    w_pad = max(pad_size, img.shape[1])
+    fft_shift = np.fft.fftshift(np.fft.fft2(img * win_2d, s=(h_pad, w_pad)))
     power = np.abs(fft_shift) ** 2
     log_power = np.log1p(power)
 
-    h, w = img.shape
-    cy, cx = h // 2, w // 2
-    fy = np.fft.fftshift(np.fft.fftfreq(h, d=a_per_px))
-    fx = np.fft.fftshift(np.fft.fftfreq(w, d=a_per_px))
+    fy = np.fft.fftshift(np.fft.fftfreq(h_pad, d=a_per_px))
+    fx = np.fft.fftshift(np.fft.fftfreq(w_pad, d=a_per_px))
     fxx, fyy = np.meshgrid(fx, fy)
     q_grid = np.hypot(fxx, fyy)
 
     # Restrict search to realistic oxide crystal spacing range: 1.5 to 5.5 A
     valid = (q_grid >= 1.0 / 5.5) & (q_grid <= 1.0 / 1.5)
     masked_power = np.where(valid, power, 0.0)
-    peak_idx = np.unravel_index(int(np.argmax(masked_power)), masked_power.shape)
-    q_peak = float(q_grid[peak_idx])
-    d_est = float(1.0 / max(q_peak, 1e-9))
-    ang_deg = float(np.rad2deg(np.arctan2(fyy[peak_idx], fxx[peak_idx])) % 180.0)
+    py, px = [int(v) for v in np.unravel_index(int(np.argmax(masked_power)), masked_power.shape)]
 
-    # Build radial power profile for publication plotting
-    q_bins = np.linspace(0.10, 0.70, 90)
+    # 2D subpixel quadratic offset around the dominant FFT Bragg spot
+    dfx = float(fx[1] - fx[0])
+    dfy = float(fy[1] - fy[0])
+    dx_sub = 0.0
+    dy_sub = 0.0
+    if 0 < px < w_pad - 1:
+        p0, p1, p2 = float(power[py, px - 1]), float(power[py, px]), float(power[py, px + 1])
+        denom = p0 - 2.0 * p1 + p2
+        if abs(denom) > 1e-12:
+            dx_sub = float(np.clip(0.5 * (p0 - p2) / denom, -0.5, 0.5))
+    if 0 < py < h_pad - 1:
+        p0, p1, p2 = float(power[py - 1, px]), float(power[py, px]), float(power[py + 1, px])
+        denom = p0 - 2.0 * p1 + p2
+        if abs(denom) > 1e-12:
+            dy_sub = float(np.clip(0.5 * (p0 - p2) / denom, -0.5, 0.5))
+
+    fx_peak = float(fx[px]) + dx_sub * dfx
+    fy_peak = float(fy[py]) + dy_sub * dfy
+    q_peak = float(np.hypot(fx_peak, fy_peak))
+    d_est = float(1.0 / max(q_peak, 1e-9))
+    ang_deg = float(np.rad2deg(np.arctan2(fy_peak, fx_peak)) % 180.0)
+
+    # Radial power profile (binned across full padded reciprocal plane)
+    q_bins = np.linspace(0.10, 0.70, 120)
     q_centers = 0.5 * (q_bins[:-1] + q_bins[1:])
+    idx_bins = np.digitize(q_grid.ravel(), q_bins) - 1
+    p_flat = power.ravel()
     rad_power = np.zeros_like(q_centers)
     for i in range(len(q_centers)):
-        ring = (q_grid >= q_bins[i]) & (q_grid < q_bins[i + 1])
-        rad_power[i] = float(np.mean(power[ring])) if np.any(ring) else 0.0
+        sel = p_flat[idx_bins == i]
+        rad_power[i] = float(np.mean(sel)) if sel.size else 0.0
 
     best_plane = min(reference_planes.keys(), key=lambda name: abs(reference_planes[name] - d_est))
     err_pct = float(abs(reference_planes[best_plane] - d_est) / reference_planes[best_plane] * 100.0)
@@ -351,6 +372,14 @@ def analyze_hrtem_fft(
         matched_plane=best_plane,
         matching_error_pct=err_pct,
     )
+
+
+def compute_binary_dice(pred_mask: np.ndarray, true_mask: np.ndarray) -> float:
+    """Compute Dice similarity coefficient between predicted and ground truth binary masks."""
+    p = np.asarray(pred_mask, dtype=bool)
+    t = np.asarray(true_mask, dtype=bool)
+    denom = float(p.sum() + t.sum())
+    return float(2.0 * np.logical_and(p, t).sum() / denom) if denom > 0 else 1.0
 
 
 def save_grayscale_png(img: np.ndarray, path: Path) -> Path:

@@ -1,25 +1,27 @@
-"""Physics informed machine learning, multi fidelity weighting, GPR uncertainty, and KernelSHAP."""
+"""Physics informed machine learning, heteroscedastic multi fidelity GPR, and KernelSHAP."""
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
+from sklearn.gaussian_process.kernels import ConstantKernel, Matern
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import KFold
+from sklearn.model_selection import RepeatedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVR
 
-# Optional gradient boosting accelerators if installed in the user environment
 try:
     from xgboost import XGBRegressor
 except Exception:
@@ -127,21 +129,21 @@ def _build_preprocessor(num_cols: Sequence[str], cat_cols: Sequence[str]) -> Col
 
 def _model_registry(seed: int = 42) -> Dict[str, object]:
     models: Dict[str, object] = {
-        "Ridge": Ridge(alpha=1.5),
-        "SVR_RBF": SVR(C=4.0, epsilon=0.015),
-        "RandomForest": RandomForestRegressor(n_estimators=220, max_depth=10, random_state=seed, n_jobs=1),
-        "GradientBoosting": GradientBoostingRegressor(n_estimators=180, learning_rate=0.06, max_depth=3, random_state=seed),
+        "Ridge": Ridge(alpha=2.0),
+        "SVR_RBF": SVR(C=3.0, epsilon=0.015),
+        "RandomForest": RandomForestRegressor(n_estimators=180, max_depth=10, random_state=seed, n_jobs=1),
+        "GradientBoosting": GradientBoostingRegressor(n_estimators=140, learning_rate=0.06, max_depth=3, random_state=seed),
         "GPR_Matern": GaussianProcessRegressor(
-            kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=1.5, nu=2.5, length_scale_bounds=(0.15, 20.0))
-            + WhiteKernel(noise_level=0.02, noise_level_bounds=(1e-7, 1.0)),
+            kernel=ConstantKernel(1.0, (0.05, 50.0)) * Matern(length_scale=2.5, nu=2.5, length_scale_bounds=(0.25, 40.0)),
+            alpha=0.08,
             normalize_y=True,
-            n_restarts_optimizer=2,
+            n_restarts_optimizer=1,
             random_state=seed,
         ),
     }
     if XGBRegressor is not None:
         models["XGBoost"] = XGBRegressor(
-            n_estimators=180,
+            n_estimators=160,
             max_depth=4,
             learning_rate=0.055,
             subsample=0.85,
@@ -152,8 +154,9 @@ def _model_registry(seed: int = 42) -> Dict[str, object]:
         )
     if LGBMRegressor is not None:
         models["LightGBM"] = LGBMRegressor(
-            n_estimators=180,
-            num_leaves=15,
+            n_estimators=160,
+            num_leaves=12,
+            min_child_samples=5,
             learning_rate=0.055,
             subsample=0.85,
             colsample_bytree=0.85,
@@ -163,7 +166,7 @@ def _model_registry(seed: int = 42) -> Dict[str, object]:
         )
     if CatBoostRegressor is not None:
         models["CatBoost"] = CatBoostRegressor(
-            iterations=220,
+            iterations=180,
             depth=5,
             learning_rate=0.06,
             random_seed=seed,
@@ -174,8 +177,37 @@ def _model_registry(seed: int = 42) -> Dict[str, object]:
     return models
 
 
-def _supports_sample_weight(model: object) -> bool:
-    return not isinstance(model, GaussianProcessRegressor)
+def fit_multi_fidelity_gpr(
+    literature_df: pd.DataFrame,
+    lab_df: pd.DataFrame,
+    target_column: str,
+    seed: int = 42,
+    lit_alpha: float = 0.22,
+    lab_alpha: float = 0.035,
+    n_restarts: int = 1,
+) -> Pipeline:
+    """Fit a heteroscedastic multi fidelity GPR assigning higher noise variance to literature priors."""
+    feat_num = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS
+    feat_cat = PROCESSING_CATEGORICAL
+    all_feat = feat_num + feat_cat
+    combined = pd.concat([literature_df, lab_df], ignore_index=True)
+    alpha_vec = np.concatenate([np.full(len(literature_df), lit_alpha), np.full(len(lab_df), lab_alpha)])
+
+    pre = _build_preprocessor(feat_num, feat_cat)
+    x_mat = pre.fit_transform(combined[all_feat])
+    y_vec = combined[target_column].to_numpy(dtype=float)
+
+    gpr = GaussianProcessRegressor(
+        kernel=ConstantKernel(1.0, (0.05, 50.0)) * Matern(length_scale=2.5, nu=2.5, length_scale_bounds=(0.25, 40.0)),
+        alpha=alpha_vec,
+        normalize_y=True,
+        n_restarts_optimizer=n_restarts,
+        random_state=seed,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        gpr.fit(x_mat, y_vec)
+    return Pipeline([("pre", pre), ("gpr", gpr)])
 
 
 def compute_kernel_shap(
@@ -195,7 +227,6 @@ def compute_kernel_shap(
     bg_ref = np.mean(x_background, axis=0)
     base_val = float(np.mean(predict_fn(x_background)))
 
-    # Draw random feature coalitions plus guaranteed empty and full coalitions
     masks = np.zeros((n_coalitions + 2, m_feat), dtype=float)
     masks[1, :] = 1.0
     weights = np.zeros(n_coalitions + 2, dtype=float)
@@ -203,30 +234,25 @@ def compute_kernel_shap(
     weights[1] = 1e6
 
     for k in range(2, n_coalitions + 2):
-        # Sample subset size biased toward small and large coalitions like exact KernelSHAP
         s = int(rng.integers(1, max(2, m_feat)))
         chosen = rng.choice(m_feat, size=s, replace=False)
         masks[k, chosen] = 1.0
-        # Shapley kernel weight approximation
         weights[k] = (m_feat - 1.0) / max(s * (m_feat - s), 1.0)
 
     shap_out = np.zeros_like(x_explain, dtype=float)
     w_sqrt = np.sqrt(weights)
     design_w = masks * w_sqrt[:, None]
+    a_mat = design_w.T @ design_w + 1e-6 * np.eye(m_feat)
 
     for i in range(x_explain.shape[0]):
         xi = x_explain[i]
         synth = np.where(masks > 0.5, xi[None, :], bg_ref[None, :])
         fx = np.asarray(predict_fn(synth), dtype=float)
         y_centered = fx - base_val
-        # Weighted ridge stabilized least squares enforcing sum(phi) ~= f(x) minus base
-        a_mat = design_w.T @ design_w + 1e-6 * np.eye(m_feat)
         b_vec = design_w.T @ (y_centered * w_sqrt)
         phi = np.linalg.solve(a_mat, b_vec)
-        # Exact efficiency projection onto hyperplane sum(phi) == f(xi) minus base_val
         target_sum = float(fx[1] - base_val)
-        residual = target_sum - float(np.sum(phi))
-        phi = phi + residual / m_feat
+        phi = phi + (target_sum - float(np.sum(phi))) / m_feat
         shap_out[i, :] = phi
 
     mean_abs = {str(name): float(np.mean(np.abs(shap_out[:, j]))) for j, name in enumerate(feature_names)}
@@ -246,7 +272,7 @@ def fit_mahalanobis_domain(x_num: np.ndarray) -> Tuple[np.ndarray, np.ndarray, f
     cov = np.cov(x_num, rowvar=False) + 1e-4 * np.eye(x_num.shape[1])
     inv_cov = np.linalg.pinv(cov)
     diffs = x_num - center
-    dists = np.sqrt(np.einsum("ij,jk,ik->i", diffs, inv_cov, diffs))
+    dists = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", diffs, inv_cov, diffs), 0.0))
     threshold = float(np.percentile(dists, 95))
     return center, inv_cov, threshold
 
@@ -262,9 +288,11 @@ def run_ml_ablation_benchmark(
     target_column: str = "performance_score",
     seed: int = 42,
     n_splits: int = 5,
+    n_repeats: int = 3,
 ) -> MLBenchmarkSummary:
-    """Compare Processing Only vs Physics Informed vs Multi Fidelity ML regimes on lab CV folds."""
-    kf = KFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    """Compare Processing Only, Physics Informed, and Multi Fidelity regimes via RepeatedKFold."""
+    rkf = RepeatedKFold(n_splits=n_splits, n_repeats=n_repeats, random_state=seed)
+    splits = list(rkf.split(lab_doe_df))
     models = _model_registry(seed=seed)
 
     regimes = [
@@ -273,78 +301,79 @@ def run_ml_ablation_benchmark(
         ("Multi_Fidelity_Physics", PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS, PROCESSING_CATEGORICAL, True),
     ]
 
-    ablation_rows: List[Dict[str, float | str]] = []
     y_lab = lab_doe_df[target_column].to_numpy(dtype=float)
+    ablation_rows: List[Dict[str, float | str]] = []
 
-    for regime_name, num_cols, cat_cols, use_lit_prior in regimes:
-        all_cols = list(num_cols) + list(cat_cols)
-        for model_name, base_model in models.items():
-            # Multi fidelity weighting is applied to estimators supporting sample_weight
-            if use_lit_prior and not _supports_sample_weight(base_model):
-                continue
-            oof_pred = np.zeros(len(lab_doe_df), dtype=float)
-            for train_idx, val_idx in kf.split(lab_doe_df):
-                x_tr_lab = lab_doe_df.iloc[train_idx][all_cols]
-                y_tr_lab = y_lab[train_idx]
-                x_va = lab_doe_df.iloc[val_idx][all_cols]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        for regime_name, num_cols, cat_cols, use_lit_prior in regimes:
+            all_cols = list(num_cols) + list(cat_cols)
+            for model_name, base_model in models.items():
+                rep_rmses: List[float] = []
+                rep_maes: List[float] = []
+                rep_r2s: List[float] = []
 
-                pre = _build_preprocessor(num_cols, cat_cols)
-                # Clone fresh estimator
-                from sklearn.base import clone
-                est = clone(base_model)
-                if use_lit_prior:
-                    x_tr_all = pd.concat([literature_df[all_cols], x_tr_lab], ignore_index=True)
-                    y_tr_all = np.concatenate([literature_df[target_column].to_numpy(dtype=float), y_tr_lab])
-                    # Down weight noisier literature records relative to controlled lab DoE runs
-                    weights = np.concatenate([np.full(len(literature_df), 0.35), np.full(len(x_tr_lab), 2.2)])
-                    x_tr_mat = pre.fit_transform(x_tr_all)
-                    est.fit(x_tr_mat, y_tr_all, sample_weight=weights)
-                else:
-                    x_tr_mat = pre.fit_transform(x_tr_lab)
-                    est.fit(x_tr_mat, y_tr_lab)
+                for rep in range(n_repeats):
+                    oof_pred = np.zeros(len(lab_doe_df), dtype=float)
+                    for k_i in range(n_splits):
+                        train_idx, val_idx = splits[rep * n_splits + k_i]
+                        x_tr_lab = lab_doe_df.iloc[train_idx][all_cols]
+                        y_tr_lab = y_lab[train_idx]
+                        x_va = lab_doe_df.iloc[val_idx][all_cols]
 
-                oof_pred[val_idx] = est.predict(pre.transform(x_va))
+                        pre = _build_preprocessor(num_cols, cat_cols)
+                        est = clone(base_model)
+                        if use_lit_prior:
+                            x_tr_all = pd.concat([literature_df[all_cols], x_tr_lab], ignore_index=True)
+                            y_tr_all = np.concatenate([literature_df[target_column].to_numpy(dtype=float), y_tr_lab])
+                            x_tr_mat = pre.fit_transform(x_tr_all)
+                            if isinstance(est, GaussianProcessRegressor):
+                                # True heteroscedastic multi fidelity noise allocation
+                                alpha_vec = np.concatenate([np.full(len(literature_df), 0.22), np.full(len(x_tr_lab), 0.035)])
+                                est.set_params(alpha=alpha_vec, n_restarts_optimizer=0)
+                                est.fit(x_tr_mat, y_tr_all)
+                            else:
+                                weights = np.concatenate([np.full(len(literature_df), 0.40), np.full(len(x_tr_lab), 2.4)])
+                                est.fit(x_tr_mat, y_tr_all, sample_weight=weights)
+                        else:
+                            x_tr_mat = pre.fit_transform(x_tr_lab)
+                            est.fit(x_tr_mat, y_tr_lab)
+                        oof_pred[val_idx] = est.predict(pre.transform(x_va))
 
-            rmse = float(np.sqrt(mean_squared_error(y_lab, oof_pred)))
-            mae = float(mean_absolute_error(y_lab, oof_pred))
-            r2 = float(r2_score(y_lab, oof_pred))
-            ablation_rows.append(
-                {
-                    "regime": regime_name,
-                    "model": model_name,
-                    "rmse": rmse,
-                    "mae": mae,
-                    "r2": r2,
-                    "n_features": len(all_cols),
-                }
-            )
+                    rep_rmses.append(float(np.sqrt(mean_squared_error(y_lab, oof_pred))))
+                    rep_maes.append(float(mean_absolute_error(y_lab, oof_pred)))
+                    rep_r2s.append(float(r2_score(y_lab, oof_pred)))
+
+                ablation_rows.append(
+                    {
+                        "regime": regime_name,
+                        "model": model_name,
+                        "rmse": float(np.mean(rep_rmses)),
+                        "rmse_std": float(np.std(rep_rmses)),
+                        "mae": float(np.mean(rep_maes)),
+                        "r2": float(np.mean(rep_r2s)),
+                        "n_features": len(all_cols),
+                    }
+                )
 
     ablation_df = pd.DataFrame(ablation_rows).sort_values("rmse").reset_index(drop=True)
 
-    # Fit dedicated probabilistic Multi Fidelity GPR surrogate on combined cohort
-    # (uses high fidelity lab + subset of physics aligned literature prior for calibrated uncertainty)
-    combined_df = pd.concat([literature_df, lab_doe_df], ignore_index=True)
+    # First repeat OOF predictions from heteroscedastic multi fidelity GPR for calibration diagnostics
     feat_num = PROCESSING_NUMERIC + PHYSICS_DESCRIPTORS
     feat_cat = PROCESSING_CATEGORICAL
     all_feat = feat_num + feat_cat
-
-    # Honest out of fold uncertainty evaluation strictly on the controlled lab cohort
     gpr_oof_mean = np.zeros(len(lab_doe_df), dtype=float)
     gpr_oof_std = np.zeros(len(lab_doe_df), dtype=float)
-    for train_idx, val_idx in kf.split(lab_doe_df):
-        tr_df = pd.concat([literature_df.iloc[::2], lab_doe_df.iloc[train_idx]], ignore_index=True)
-        pre = _build_preprocessor(feat_num, feat_cat)
-        gpr = GaussianProcessRegressor(
-            kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=2.0, nu=2.5, length_scale_bounds=(0.2, 25.0))
-            + WhiteKernel(noise_level=0.02, noise_level_bounds=(1e-5, 0.5)),
-            normalize_y=True,
-            n_restarts_optimizer=2,
-            random_state=seed,
+    for k_i in range(n_splits):
+        train_idx, val_idx = splits[k_i]
+        pipe = fit_multi_fidelity_gpr(
+            literature_df=literature_df,
+            lab_df=lab_doe_df.iloc[train_idx],
+            target_column=target_column,
+            seed=seed + k_i,
+            n_restarts=0,
         )
-        x_tr = pre.fit_transform(tr_df[all_feat])
-        y_tr = tr_df[target_column].to_numpy(dtype=float)
-        gpr.fit(x_tr, y_tr)
-        mu, sd = gpr.predict(pre.transform(lab_doe_df.iloc[val_idx][all_feat]), return_std=True)
+        mu, sd = pipe.predict(lab_doe_df.iloc[val_idx][all_feat], return_std=True)
         gpr_oof_mean[val_idx] = mu
         gpr_oof_std[val_idx] = np.maximum(sd, 1e-4)
 
@@ -363,19 +392,16 @@ def run_ml_ablation_benchmark(
         mean_std=float(np.mean(gpr_oof_std)),
     )
 
-    # Final full surrogate pipeline for downstream optimization and SHAP
-    final_pre = _build_preprocessor(feat_num, feat_cat)
-    final_gpr = GaussianProcessRegressor(
-        kernel=ConstantKernel(1.0, (1e-2, 1e2)) * Matern(length_scale=2.0, nu=2.5, length_scale_bounds=(0.2, 25.0))
-        + WhiteKernel(noise_level=0.02, noise_level_bounds=(1e-5, 0.5)),
-        normalize_y=True,
-        n_restarts_optimizer=2,
-        random_state=seed,
+    final_pipe = fit_multi_fidelity_gpr(
+        literature_df=literature_df,
+        lab_df=lab_doe_df,
+        target_column=target_column,
+        seed=seed,
+        n_restarts=1,
     )
-    final_pipe = Pipeline([("pre", final_pre), ("gpr", final_gpr)])
-    final_pipe.fit(combined_df[all_feat], combined_df[target_column].to_numpy(dtype=float))
 
-    # Explain top numeric features with KernelSHAP on the standardized numeric matrix
+    # Explain key physical and processing features with KernelSHAP
+    combined_df = pd.concat([literature_df, lab_doe_df], ignore_index=True)
     explain_cols = [
         "calcination_temp_c",
         "dopant_at_pct",
@@ -388,7 +414,7 @@ def run_ml_ablation_benchmark(
         "pore_pinning_index",
         "thermal_budget_index",
     ]
-    shap_model = RandomForestRegressor(n_estimators=220, max_depth=10, random_state=seed)
+    shap_model = RandomForestRegressor(n_estimators=180, max_depth=10, random_state=seed, n_jobs=1)
     x_num_all = combined_df[explain_cols].to_numpy(dtype=float)
     y_all = combined_df[target_column].to_numpy(dtype=float)
     shap_model.fit(x_num_all, y_all)

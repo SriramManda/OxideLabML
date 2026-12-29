@@ -46,6 +46,8 @@ class XRDAnalysisResult:
     wh_r_squared: float
     lattice_a_a: float
     lattice_c_a: float
+    texture_002: float = 1.0
+    material_system: str = "tio2"
 
 
 def asymmetric_least_squares_baseline(
@@ -216,6 +218,137 @@ def simulate_tio2_xrd(
     bg = 120.0 * np.exp(-two_theta_deg / 35.0) + 55.0 * np.exp(-((two_theta_deg - 23.0) / 11.0) ** 2) + 35.0
     noise = rng.normal(0.0, noise_level, size=two_theta_deg.shape)
     return np.maximum(y + bg + noise, 0.0)
+
+
+def refine_hexagonal_lattice(
+    hkl_list: Sequence[Tuple[int, int, int]],
+    d_obs_a: Sequence[float],
+) -> Tuple[float, float]:
+    """Least squares refinement of hexagonal lattice parameters (a, c) in Angstrom.
+
+    1/d^2 = (4/3) * (h^2 + h*k + k^2) / a^2 + l^2 / c^2
+    """
+    design = np.array([[(4.0 / 3.0) * (h * h + h * k + k * k), float(l * l)] for h, k, l in hkl_list], dtype=float)
+    y = np.array([1.0 / (d * d) for d in d_obs_a], dtype=float)
+    sol, _, _, _ = np.linalg.lstsq(design, y, rcond=None)
+    a_val = float(1.0 / np.sqrt(max(sol[0], 1e-8)))
+    c_val = float(1.0 / np.sqrt(max(sol[1], 1e-8)))
+    return a_val, c_val
+
+
+def simulate_azo_xrd(
+    two_theta_deg: np.ndarray,
+    crystallite_size_nm: float = 20.0,
+    microstrain: float = 0.0020,
+    dopant_shift_deg: float = 0.04,
+    c_axis_texture_gain: float = 1.8,
+    fwhm_inst_deg: float = 0.08,
+    noise_level: float = 10.0,
+    rng: Optional[np.random.Generator] = None,
+) -> np.ndarray:
+    """Generate a hexagonal wurtzite Al doped ZnO (P63mc) powder/film XRD pattern."""
+    if rng is None:
+        rng = np.random.default_rng(0)
+    peaks_ref = [
+        ("W(100)", 31.77, 570.0),
+        ("W(002)", 34.42, 440.0 * c_axis_texture_gain),
+        ("W(101)", 36.25, 1000.0),
+        ("W(102)", 47.54, 230.0),
+        ("W(110)", 56.60, 320.0),
+        ("W(103)", 62.86, 290.0),
+    ]
+    y = np.zeros_like(two_theta_deg, dtype=float)
+    for _, pos, rel_amp in peaks_ref:
+        center = pos + dopant_shift_deg
+        theta = np.deg2rad(center / 2.0)
+        beta_rad = (0.90 * CU_KALPHA_NM) / (max(crystallite_size_nm, 3.0) * np.cos(theta)) + 4.0 * microstrain * np.tan(theta)
+        fwhm_obs = float(np.sqrt(np.rad2deg(beta_rad) ** 2 + fwhm_inst_deg ** 2))
+        y += pseudo_voigt(two_theta_deg, rel_amp, center, fwhm_obs, eta=0.52)
+    bg = 110.0 * np.exp(-two_theta_deg / 38.0) + 32.0
+    return np.maximum(y + bg + rng.normal(0.0, noise_level, size=two_theta_deg.shape), 0.0)
+
+
+def analyze_azo_xrd(
+    two_theta_deg: np.ndarray,
+    intensity_raw: np.ndarray,
+    fwhm_inst_deg: float = 0.08,
+) -> XRDAnalysisResult:
+    """Deconvolute hexagonal wurtzite AZO XRD and extract (002) texture, lattice, size, strain."""
+    x = np.asarray(two_theta_deg, dtype=float)
+    y_raw = np.asarray(intensity_raw, dtype=float)
+    baseline = asymmetric_least_squares_baseline(y_raw, lam=2e5, p=0.008)
+    y_corr = np.maximum(y_raw - baseline, 0.0)
+
+    targets = [
+        ("W(100)", 31.77, (1, 0, 0)),
+        ("W(002)", 34.42, (0, 0, 2)),
+        ("W(101)", 36.25, (1, 0, 1)),
+        ("W(102)", 47.54, (1, 0, 2)),
+        ("W(110)", 56.60, (1, 1, 0)),
+        ("W(103)", 62.86, (1, 0, 3)),
+    ]
+    jcpds_ref = {"W(100)": 57.0, "W(002)": 44.0, "W(101)": 100.0, "W(102)": 23.0, "W(110)": 32.0, "W(103)": 29.0}
+
+    peaks: List[PeakFit] = []
+    fit_total = np.zeros_like(x)
+    amp_lookup: Dict[str, float] = {}
+    hkls: List[Tuple[int, int, int]] = []
+    ds: List[float] = []
+    wh_tt: List[float] = []
+    wh_fwhm: List[float] = []
+
+    for label, guess_pos, hkl in targets:
+        win = (x >= guess_pos - 1.05) & (x <= guess_pos + 1.05)
+        xw, yw = x[win], y_corr[win]
+        if len(xw) < 8 or float(np.max(yw)) < 25.0:
+            continue
+        p0 = [float(np.max(yw)), float(xw[np.argmax(yw)]), 0.42, 0.5]
+        bounds = ([0.0, guess_pos - 0.7, 0.09, 0.0], [float(np.max(yw)) * 1.4, guess_pos + 0.7, 1.8, 1.0])
+        try:
+            popt, _ = curve_fit(pseudo_voigt, xw, yw, p0=p0, bounds=bounds, maxfev=4000)
+        except Exception:
+            continue
+        amp, center, fwhm, eta = [float(v) for v in popt]
+        if amp < 25.0:
+            continue
+        profile = pseudo_voigt(x, amp, center, fwhm, eta)
+        fit_total += profile
+        area = float(np.trapezoid(profile, x)) if hasattr(np, "trapezoid") else float(np.trapz(profile, x))
+        d_val = bragg_d_spacing_a(center)
+        d_size = scherrer_size_nm(center, fwhm, fwhm_inst_deg=fwhm_inst_deg)
+        peaks.append(PeakFit(label, center, amp, fwhm, eta, area, d_val, d_size))
+        amp_lookup[label] = amp
+        hkls.append(hkl)
+        ds.append(d_val)
+        wh_tt.append(center)
+        wh_fwhm.append(fwhm)
+
+    tc_map = texture_coefficient(amp_lookup, jcpds_ref)
+    scherrer_mean = float(np.mean([p.scherrer_size_nm for p in peaks])) if peaks else 0.0
+    if len(wh_tt) >= 3:
+        wh_size, wh_strain, wh_r2 = williamson_hall_udm(wh_tt, wh_fwhm, fwhm_inst_deg=fwhm_inst_deg)
+    else:
+        wh_size, wh_strain, wh_r2 = scherrer_mean, 0.0, 0.0
+    lat_a, lat_c = refine_hexagonal_lattice(hkls, ds) if len(hkls) >= 2 else (3.250, 5.207)
+
+    return XRDAnalysisResult(
+        two_theta_deg=x,
+        intensity_raw=y_raw,
+        baseline=baseline,
+        intensity_corr=y_corr,
+        intensity_fit=fit_total,
+        peaks=peaks,
+        rutile_fraction=0.0,
+        anatase_fraction=1.0,
+        scherrer_mean_nm=scherrer_mean,
+        wh_crystallite_size_nm=wh_size,
+        wh_microstrain=wh_strain,
+        wh_r_squared=wh_r2,
+        lattice_a_a=lat_a,
+        lattice_c_a=lat_c,
+        texture_002=tc_map.get("W(002)", 1.0),
+        material_system="azo",
+    )
 
 
 def analyze_tio2_xrd(
